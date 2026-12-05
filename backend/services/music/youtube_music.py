@@ -526,9 +526,9 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
             for item in shelf.get("contents") or []:
                 if not isinstance(item, dict) or not item.get("videoId"):
                     continue
-                if (t_dto := _to_track(item)) is not None and t_dto.service_id not in seen_ids:
-                    seen_ids.add(t_dto.service_id)
-                    out.append(t_dto)
+                if (candidate := _to_track(item)) is not None and candidate.service_id not in seen_ids:
+                    seen_ids.add(candidate.service_id)
+                    out.append(candidate)
                     if len(out) >= limit:
                         return out
         return out

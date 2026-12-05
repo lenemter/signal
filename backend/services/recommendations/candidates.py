@@ -68,7 +68,7 @@ async def _load_user_adapters(
 
 
 def _active_external_services(user_adapters: dict[Service, BaseMusicAdapter]) -> list[Service]:
-    connected = [s for s in user_adapters if s != Service.LOCAL]
+    connected: list[Service] = [s for s in user_adapters if s != Service.LOCAL]
     return connected or [Service.YOUTUBE]
 
 
@@ -245,7 +245,7 @@ async def _fetch_co_occurrence_candidates(
     )
     peer_counts: dict[int, int] = {}
     for uid, srv, sid in peer_likes:
-        if (srv.value, sid) in profile.known_keys:
+        if (srv, sid) in profile.known_keys:
             peer_counts[uid] = peer_counts.get(uid, 0) + 1
 
     # Require at least 2 overlapping tracks when possible, else take top peers

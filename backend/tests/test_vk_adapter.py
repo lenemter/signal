@@ -104,11 +104,13 @@ def test_to_track_basic():
 
 def test_to_track_with_url():
     dto = _to_track(make_song(), with_url=True)
+    assert dto is not None
     assert dto.direct_audio_url == "https://cdn.test/a.mp3"
 
 
 def test_to_track_without_url_is_not_playable():
     dto = _to_track(make_song(url=""), with_url=True)
+    assert dto is not None
     assert dto.is_playable is False
     assert dto.direct_audio_url is None
 
@@ -122,12 +124,14 @@ def test_to_track_invalid_returns_none():
 
 def test_to_track_no_artist_and_duration():
     dto = _to_track(make_song(artist=None, duration=None))
+    assert dto is not None
     assert dto.artists == ()
     assert dto.duration_ms is None
 
 
 def test_to_playlist():
     dto = _to_playlist(make_playlist())
+    assert dto is not None
     assert dto.service_id == "1_2"
     assert dto.title == "My PL"
     assert dto.tracks_count == 1
@@ -137,6 +141,7 @@ def test_to_playlist():
 
 def test_to_playlist_with_access_key():
     dto = _to_playlist(make_playlist(access_key="abc"))
+    assert dto is not None
     assert dto.service_id == "1_2_abc"
 
 

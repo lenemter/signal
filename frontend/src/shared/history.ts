@@ -1,6 +1,4 @@
-import type { Track } from "./types.ts";
 import {
-    clearListeningHistory,
     deleteTrackFromHistory,
     fetchListeningHistory,
     fetchPlaylistPlays,
@@ -11,6 +9,7 @@ import {
 import { trackFromRead } from "./music/convert.ts";
 import { createSyncedStore, useSyncedStore } from "./syncedStore.ts";
 import { getTrackKey, snapshotTrack, toTrackRef } from "./track.ts";
+import type { Track } from "./types.ts";
 
 const MAX_HISTORY = 100;
 

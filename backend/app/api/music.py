@@ -4,7 +4,8 @@ import asyncio
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Annotated
+from types import SimpleNamespace
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -78,13 +79,15 @@ _USER_PLAYLISTS_CACHE: dict[
 ] = {}
 
 
-async def _get_hidden_playlist_keys(db: AsyncSession, user_id: int | None) -> set[tuple[str, str]]:
+async def _get_hidden_playlist_keys(
+    db: AsyncSession, user_id: int | None
+) -> set[tuple[str, str]]:
     """Return set of (service, service_id) hidden by user in local database."""
     if not user_id:
         return set()
-    stmt = select(HiddenServicePlaylist.service, HiddenServicePlaylist.service_id).where(
-        HiddenServicePlaylist.user_id == user_id
-    )
+    stmt = select(
+        HiddenServicePlaylist.service, HiddenServicePlaylist.service_id
+    ).where(HiddenServicePlaylist.user_id == user_id)
     res = await db.exec(stmt)
     return {(s, sid) for s, sid in res.all()}
 
@@ -118,7 +121,9 @@ async def search_music(
     q: str = Query(..., min_length=1, description="Search query string"),
     services: Annotated[
         ServiceListParam,
-        Query(description="Comma-separated services: yandex,youtube,vk,spotify,soundcloud"),
+        Query(
+            description="Comma-separated services: yandex,youtube,vk,spotify,soundcloud"
+        ),
     ] = None,
     types: Annotated[
         SearchTypeSetParam,
@@ -143,7 +148,9 @@ async def search_music(
     user_adapters: dict[Service, BaseMusicAdapter] = {}
 
     if current_user and current_user.id:
-        stmt = select(UserServiceAccount).where(UserServiceAccount.user_id == current_user.id)
+        stmt = select(UserServiceAccount).where(
+            UserServiceAccount.user_id == current_user.id
+        )
         res = await db.exec(stmt)
         user_accounts = {acc.service: acc for acc in res.all()}
 
@@ -160,7 +167,9 @@ async def search_music(
 
         if not services and user_accounts:
             # Filter default services to those active in user settings
-            target_services = [acc.service for acc in user_accounts.values() if acc.is_active]
+            target_services = [
+                acc.service for acc in user_accounts.values() if acc.is_active
+            ]
 
     local_adapter = await get_local_adapter(db, current_user)
     if local_adapter:
@@ -178,12 +187,17 @@ async def search_music(
         offset=offset,
     )
 
-    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    liked_keys = await get_user_liked_keys(
+        db, current_user.id if current_user else None
+    )
 
     tracks_out: list[TrackRead] = []
     for track_item in agg_result.tracks:
         t_dict = track_item.to_frontend_dict()
-        if (t_dict.get("service", "").lower(), str(t_dict.get("service_id", ""))) in liked_keys:
+        if (
+            t_dict.get("service", "").lower(),
+            str(t_dict.get("service_id", "")),
+        ) in liked_keys:
             t_dict["liked"] = True
         tracks_out.append(TrackRead(**t_dict))
     albums_out = [AlbumRead(**alb.to_frontend_dict()) for alb in agg_result.albums]
@@ -235,11 +249,16 @@ async def get_my_playlists(
     accounts = [decrypt_service_account(acc) for acc in res.all()]
 
     assert current_user.id is not None
-    cache_key = (current_user.id, current_user.email, tuple((a.service.value, a.account_id, a.token) for a in accounts))
+    cache_key = (
+        current_user.id,
+        current_user.email,
+        tuple((a.service.value, a.account_id, a.token) for a in accounts),
+    )
     now = time.monotonic()
     cached_pls = _USER_PLAYLISTS_CACHE.get(cache_key) if accounts else None
     if cached_pls and (now - cached_pls[0]) < _LIBRARY_CACHE_TTL:
-        pls, errors = cached_pls[1], []
+        errors: list[Any] = []
+        pls = cached_pls[1]
     else:
         pls, errors = await aggregator.get_all_user_playlists(accounts)
         if accounts and not errors:
@@ -305,7 +324,7 @@ async def get_my_favorites(
 async def _sync_cached_service_favorites(
     db: AsyncSession,
     user_id: int,
-    account: UserServiceAccount,
+    account: SimpleNamespace,
 ) -> list[TrackRead] | None:
     """Incrementally sync favorites for services supporting `sync_user_favorites` into local DB."""
     service = account.service
@@ -341,7 +360,9 @@ async def _sync_cached_service_favorites(
                 max_sync_items,
             )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("%s favorites sync failed, using local copy: %s", service.value, exc)
+            logger.warning(
+                "%s favorites sync failed, using local copy: %s", service.value, exc
+            )
         else:
             if sync_result is None:
                 return None
@@ -476,10 +497,12 @@ async def get_my_liked(
     res_acc = await db.exec(stmt_acc)
     accounts = [decrypt_service_account(acc) for acc in res_acc.all()]
 
-    non_cached_accounts: list[UserServiceAccount] = []
+    non_cached_accounts: list[SimpleNamespace] = []
     for acc in accounts:
         if acc.service in (Service.SPOTIFY, Service.YOUTUBE):
-            synced_tracks = await _sync_cached_service_favorites(db, current_user.id, acc)
+            synced_tracks = await _sync_cached_service_favorites(
+                db, current_user.id, acc
+            )
             if synced_tracks is not None:
                 for tr in synced_tracks:
                     if tr.track_key not in seen_keys:
@@ -491,7 +514,9 @@ async def get_my_liked(
     if non_cached_accounts:
         unliked_rows = (
             await db.exec(
-                select(UserServiceFavorite.service, UserServiceFavorite.service_id).where(
+                select(
+                    UserServiceFavorite.service, UserServiceFavorite.service_id
+                ).where(
                     UserServiceFavorite.user_id == current_user.id,
                     UserServiceFavorite.unliked == True,
                 )
@@ -502,16 +527,24 @@ async def get_my_liked(
         cache_key = (
             current_user.id,
             current_user.email,
-            tuple((a.service.value, a.account_id, a.token) for a in non_cached_accounts),
+            tuple(
+                (a.service.value, a.account_id, a.token) for a in non_cached_accounts
+            ),
         )
         now = time.monotonic()
         cached = _LIKED_FAVORITES_CACHE.get(cache_key)
         needed = limit + offset
-        if cached and (now - cached[0]) < _LIBRARY_CACHE_TTL and (cached[1] >= needed or len(cached[2]) < cached[1]):
+        if (
+            cached
+            and (now - cached[0]) < _LIBRARY_CACHE_TTL
+            and (cached[1] >= needed or len(cached[2]) < cached[1])
+        ):
             service_tracks = cached[2]
         else:
             fetch_limit = max(needed, 500) if offset == 0 else needed
-            service_tracks, _ = await aggregator.get_all_user_favorites(non_cached_accounts, limit=fetch_limit)
+            service_tracks, _ = await aggregator.get_all_user_favorites(
+                non_cached_accounts, limit=fetch_limit
+            )
             if len(_LIKED_FAVORITES_CACHE) > 200:
                 _LIKED_FAVORITES_CACHE.clear()
             _LIKED_FAVORITES_CACHE[cache_key] = (now, fetch_limit, service_tracks)
@@ -538,6 +571,7 @@ async def like_track(
     body: LikeRequest | None = None,
 ) -> LikeResponse:
     """Like a track: saves to user's favorites in database and syncs with external service if connected."""
+    assert current_user.id is not None
     stmt = select(UserLike).where(
         UserLike.user_id == current_user.id,
         UserLike.service == service,
@@ -557,14 +591,23 @@ async def like_track(
     if not existing:
         if not title or not artist:
             try:
-                t_dto = await aggregator.get_track(service, service_id, adapter=user_adapter)
+                t_dto = await aggregator.get_track(
+                    service, service_id, adapter=user_adapter
+                )
                 if t_dto:
                     title = title or t_dto.title
                     artist = artist or t_dto.artist_display
-                    cover = cover or (str(t_dto.artwork_url) if t_dto.artwork_url else None)
+                    cover = cover or (
+                        str(t_dto.artwork_url) if t_dto.artwork_url else None
+                    )
                     duration = duration or t_dto.duration_seconds
             except Exception as e:  # noqa: BLE001
-                logger.warning("Could not fetch metadata for liked track %s:%s: %s", service, service_id, e)
+                logger.warning(
+                    "Could not fetch metadata for liked track %s:%s: %s",
+                    service,
+                    service_id,
+                    e,
+                )
 
         title = title or f"Track {service_id}"
         artist = artist or "Неизвестный исполнитель"
@@ -642,6 +685,7 @@ async def unlike_track(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> LikeResponse:
     """Unlike a track: removes from user's favorites in database and syncs with external service if connected."""
+    assert current_user.id is not None
     stmt = select(UserLike).where(
         UserLike.user_id == current_user.id,
         UserLike.service == service,
@@ -726,7 +770,9 @@ async def get_track(
     user_adapter = await get_user_adapter(db, current_user, service)
     try:
         try:
-            track_dto = await aggregator.get_track(service, service_id, adapter=user_adapter)
+            track_dto = await aggregator.get_track(
+                service, service_id, adapter=user_adapter
+            )
         except AdapterError as exc:
             status_map = {
                 ErrorKind.RATE_LIMIT: status.HTTP_429_TOO_MANY_REQUESTS,
@@ -735,7 +781,9 @@ async def get_track(
                 ErrorKind.TIMEOUT: status.HTTP_504_GATEWAY_TIMEOUT,
             }
             raise HTTPException(
-                status_code=status_map.get(exc.kind, status.HTTP_503_SERVICE_UNAVAILABLE),
+                status_code=status_map.get(
+                    exc.kind, status.HTTP_503_SERVICE_UNAVAILABLE
+                ),
                 detail=str(exc),
             ) from exc
     finally:
@@ -752,7 +800,9 @@ async def get_track(
         )
 
     t_dict = track_dto.to_frontend_dict()
-    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    liked_keys = await get_user_liked_keys(
+        db, current_user.id if current_user else None
+    )
     if (track_dto.service.value, track_dto.service_id) in liked_keys:
         t_dict["liked"] = True
     if track_dto.direct_audio_url and track_dto.service == Service.YANDEX:
@@ -781,7 +831,9 @@ async def get_playback_info(
     user_adapter = await get_user_adapter(db, current_user, service)
     try:
         try:
-            track_dto = await aggregator.get_track(service, service_id, adapter=user_adapter)
+            track_dto = await aggregator.get_track(
+                service, service_id, adapter=user_adapter
+            )
         except AdapterError as exc:
             status_map = {
                 ErrorKind.RATE_LIMIT: status.HTTP_429_TOO_MANY_REQUESTS,
@@ -790,7 +842,9 @@ async def get_playback_info(
                 ErrorKind.TIMEOUT: status.HTTP_504_GATEWAY_TIMEOUT,
             }
             raise HTTPException(
-                status_code=status_map.get(exc.kind, status.HTTP_503_SERVICE_UNAVAILABLE),
+                status_code=status_map.get(
+                    exc.kind, status.HTTP_503_SERVICE_UNAVAILABLE
+                ),
                 detail=str(exc),
             ) from exc
     finally:
@@ -805,7 +859,10 @@ async def get_playback_info(
         if service == Service.YOUTUBE:
             return PlaybackInfo(kind="youtube_iframe", ref=service_id)
         elif service == Service.SOUNDCLOUD:
-            return PlaybackInfo(kind="soundcloud_widget", ref=f"https://soundcloud.com/track/{service_id}")
+            return PlaybackInfo(
+                kind="soundcloud_widget",
+                ref=f"https://soundcloud.com/track/{service_id}",
+            )
         elif service == Service.SPOTIFY:
             return PlaybackInfo(kind="spotify_sdk", ref=f"spotify:track:{service_id}")
         elif service == Service.YANDEX:
@@ -822,7 +879,9 @@ async def get_playback_info(
         return PlaybackInfo(
             kind=track_dto.playback.kind.value,
             ref=track_dto.playback.ref,
-            direct_audio_url=str(track_dto.direct_audio_url) if track_dto.direct_audio_url else None,
+            direct_audio_url=(
+                str(track_dto.direct_audio_url) if track_dto.direct_audio_url else None
+            ),
         )
 
     if track_dto.direct_audio_url:
@@ -852,7 +911,12 @@ async def stream_track_audio(
     """Stream audio content for a track with HTTP Range header support or redirect to direct audio URL."""
     # Authenticate user from Authorization header OR verified time-limited HMAC stream signature
     effective_user: User | None = current_user
-    if not effective_user and u is not None and sig and verify_service_stream_signature(service, service_id, u, sig):
+    if (
+        not effective_user
+        and u is not None
+        and sig
+        and verify_service_stream_signature(service, service_id, u, sig)
+    ):
         effective_user = await db.get(User, u)
 
     user_adapter = await get_user_adapter(db, effective_user, service)
@@ -866,7 +930,9 @@ async def stream_track_audio(
     audio_url = str(track_dto.direct_audio_url)
 
     if redirect or audio_url.startswith("/"):
-        return RedirectResponse(url=audio_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return RedirectResponse(
+            url=audio_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT
+        )
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -875,7 +941,9 @@ async def stream_track_audio(
     if range_header:
         headers["Range"] = range_header
 
-    shared_client: httpx.AsyncClient | None = getattr(request.app.state, "http_client", None)
+    shared_client: httpx.AsyncClient | None = getattr(
+        request.app.state, "http_client", None
+    )
     client = shared_client or httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     owns_client = shared_client is None
 
@@ -931,10 +999,15 @@ async def get_album(
             detail=f"Album '{service_id}' on service '{service}' not found",
         )
     a_dict = alb_dto.to_frontend_dict()
-    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    liked_keys = await get_user_liked_keys(
+        db, current_user.id if current_user else None
+    )
     if a_dict.get("tracks") and liked_keys:
         for tr in a_dict["tracks"]:
-            if (tr.get("service", "").lower(), str(tr.get("service_id", ""))) in liked_keys:
+            if (
+                tr.get("service", "").lower(),
+                str(tr.get("service_id", "")),
+            ) in liked_keys:
                 tr["liked"] = True
     return AlbumRead(**a_dict)
 
@@ -975,15 +1048,22 @@ async def get_playlist(
             detail=f"Playlist '{service_id}' on service '{service}' not found",
         )
     p_dict = pl_dto.to_frontend_dict()
-    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    liked_keys = await get_user_liked_keys(
+        db, current_user.id if current_user else None
+    )
     if p_dict.get("tracks") and liked_keys:
         for tr in p_dict["tracks"]:
-            if (tr.get("service", "").lower(), str(tr.get("service_id", ""))) in liked_keys:
+            if (
+                tr.get("service", "").lower(),
+                str(tr.get("service_id", "")),
+            ) in liked_keys:
                 tr["liked"] = True
     return PlaylistRead(**p_dict)
 
 
-@router.post("/playlists/{service}/{service_id}/hide", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/playlists/{service}/{service_id}/hide", status_code=status.HTTP_204_NO_CONTENT
+)
 async def hide_service_playlist(
     service: ServiceName,
     service_id: ServiceId,
@@ -992,7 +1072,9 @@ async def hide_service_playlist(
 ) -> None:
     """Hide an external service playlist from the user's visible library."""
     if current_user.id is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
 
     stmt = select(HiddenServicePlaylist).where(
         HiddenServicePlaylist.user_id == current_user.id,
@@ -1001,11 +1083,17 @@ async def hide_service_playlist(
     )
     res = await db.exec(stmt)
     if not res.first():
-        db.add(HiddenServicePlaylist(user_id=current_user.id, service=service, service_id=service_id))
+        db.add(
+            HiddenServicePlaylist(
+                user_id=current_user.id, service=service, service_id=service_id
+            )
+        )
         await db.commit()
 
 
-@router.delete("/playlists/{service}/{service_id}/hide", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/playlists/{service}/{service_id}/hide", status_code=status.HTTP_204_NO_CONTENT
+)
 async def unhide_service_playlist(
     service: ServiceName,
     service_id: ServiceId,
@@ -1014,7 +1102,9 @@ async def unhide_service_playlist(
 ) -> None:
     """Unhide a previously hidden external service playlist."""
     if current_user.id is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
 
     stmt = select(HiddenServicePlaylist).where(
         HiddenServicePlaylist.user_id == current_user.id,

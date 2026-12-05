@@ -280,8 +280,8 @@ def test_spotify_adapter_uses_playlist_snapshot_cache():
     adapter = SpotifyAdapter(token="tok", client=client)
     first = adapter.get_playlist("pl_snap")
     second = adapter.get_playlist("pl_snap")
-    assert first is not None and len(first.tracks) == 2
-    assert second is not None and len(second.tracks) == 2
+    assert first is not None and first.tracks is not None and len(first.tracks) == 2
+    assert second is not None and second.tracks is not None and len(second.tracks) == 2
     # Second call matched snapshot_id and skipped /tracks pagination
     assert client.request.call_count == 3
 
