@@ -887,5 +887,47 @@ def test_user_playlists_db_cache_ttl(client: TestClient):
         assert mock_get.call_count == 1
 
 
+def test_album_and_playlist_tracks_pagination(client: TestClient):
+    from services.music.dto import AlbumDTO, PlaylistDTO, Service, TrackDTO
+
+    tracks = tuple(
+        TrackDTO(
+            service=Service.YANDEX,
+            service_id=f"tr_{i}",
+            title=f"Track {i}",
+            artists=("Artist",),
+        )
+        for i in range(5)
+    )
+    alb = AlbumDTO(
+        service=Service.YANDEX,
+        service_id="alb_pag",
+        title="Paginated Album",
+        tracks=tracks,
+        tracks_count=5,
+    )
+    pl = PlaylistDTO(
+        service=Service.YANDEX,
+        service_id="pl_pag",
+        title="Paginated Playlist",
+        tracks=tracks,
+        tracks_count=5,
+    )
+
+    with patch("app.api.music.aggregator.get_album", new_callable=AsyncMock, return_value=alb):
+        r_alb = client.get("/api/music/albums/yandex/alb_pag?offset=1&limit=2")
+        assert r_alb.status_code == 200
+        data = r_alb.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_1", "tr_2"]
+
+    with patch("app.api.music.aggregator.get_playlist", new_callable=AsyncMock, return_value=pl):
+        r_pl = client.get("/api/music/playlists/yandex/pl_pag?offset=3&limit=2")
+        assert r_pl.status_code == 200
+        data = r_pl.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_3", "tr_4"]
+
+
 
 

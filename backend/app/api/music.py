@@ -1119,11 +1119,35 @@ async def stream_track_audio(
     )
 
 
+def _paginate_and_mark_liked_tracks(
+    container_dict: dict[str, Any],
+    liked_keys: set[tuple[str, str]],
+    offset: int,
+    limit: int | None,
+) -> None:
+    tracks = container_dict.get("tracks")
+    if not tracks:
+        return
+    if container_dict.get("tracks_count") is None:
+        container_dict["tracks_count"] = len(tracks)
+    sliced = tracks[offset : offset + limit] if limit is not None else tracks[offset:]
+    if liked_keys:
+        for tr in sliced:
+            if (
+                tr.get("service", "").lower(),
+                str(tr.get("service_id", "")),
+            ) in liked_keys:
+                tr["liked"] = True
+    container_dict["tracks"] = sliced
+
+
 @router.get("/albums/{service}/{service_id}", response_model=AlbumRead)
 async def get_album(
     service: ServiceName,
     service_id: ServiceId,
     db: Annotated[AsyncSession, Depends(get_db)],
+    offset: int = Query(0, ge=0),
+    limit: int | None = Query(None, ge=1, le=500),
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> AlbumRead:
     """Retrieve album details and tracklist by service and album ID."""
@@ -1140,13 +1164,7 @@ async def get_album(
     liked_keys = await get_user_liked_keys(
         db, current_user.id if current_user else None
     )
-    if a_dict.get("tracks") and liked_keys:
-        for tr in a_dict["tracks"]:
-            if (
-                tr.get("service", "").lower(),
-                str(tr.get("service_id", "")),
-            ) in liked_keys:
-                tr["liked"] = True
+    _paginate_and_mark_liked_tracks(a_dict, liked_keys, offset, limit)
     return AlbumRead(**a_dict)
 
 
@@ -1175,6 +1193,8 @@ async def get_playlist(
     service: ServiceName,
     service_id: ServiceId,
     db: Annotated[AsyncSession, Depends(get_db)],
+    offset: int = Query(0, ge=0),
+    limit: int | None = Query(None, ge=1, le=500),
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> PlaylistRead:
     """Retrieve playlist details and tracklist by service and playlist ID (private ones need a linked account)."""
@@ -1191,13 +1211,7 @@ async def get_playlist(
     liked_keys = await get_user_liked_keys(
         db, current_user.id if current_user else None
     )
-    if p_dict.get("tracks") and liked_keys:
-        for tr in p_dict["tracks"]:
-            if (
-                tr.get("service", "").lower(),
-                str(tr.get("service_id", "")),
-            ) in liked_keys:
-                tr["liked"] = True
+    _paginate_and_mark_liked_tracks(p_dict, liked_keys, offset, limit)
     return PlaylistRead(**p_dict)
 
 

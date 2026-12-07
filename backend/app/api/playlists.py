@@ -150,17 +150,71 @@ async def list_playlists(
         return []
 
     playlist_ids = [p.id for p in playlists if p.id is not None]
-    tracks_stmt = (
-        select(UserPlaylistTrack)
-        .where(UserPlaylistTrack.playlist_id.in_(playlist_ids))  # type: ignore[attr-defined]
-        .order_by(UserPlaylistTrack.position.asc(), UserPlaylistTrack.id.asc())  # type: ignore[attr-defined,union-attr]
-    )
-    tracks_res = await db.exec(tracks_stmt)
-    tracks_by_playlist: dict[int, list[UserPlaylistTrack]] = {}
-    for tr in tracks_res.all():
-        tracks_by_playlist.setdefault(tr.playlist_id, []).append(tr)
 
-    return [_serialize_playlist(p, tracks_by_playlist.get(p.id or 0, [])) for p in playlists]
+    stats_stmt = (
+        select(
+            UserPlaylistTrack.playlist_id,
+            func.count(col(UserPlaylistTrack.id)),
+            func.coalesce(func.sum(col(UserPlaylistTrack.duration)), 0),
+        )
+        .where(col(UserPlaylistTrack.playlist_id).in_(playlist_ids))
+        .group_by(col(UserPlaylistTrack.playlist_id))
+    )
+    stats_by_playlist: dict[int, tuple[int, int]] = {
+        pid: (int(cnt), int(dur))
+        for pid, cnt, dur in (await db.exec(stats_stmt)).all()
+    }
+
+    rn = (
+        func.row_number()
+        .over(
+            partition_by=col(UserPlaylistTrack.playlist_id),
+            order_by=(
+                col(UserPlaylistTrack.position).asc(),
+                col(UserPlaylistTrack.id).asc(),
+            ),
+        )
+        .label("rn")
+    )
+    covers_subq = (
+        select(
+            col(UserPlaylistTrack.playlist_id).label("playlist_id"),
+            col(UserPlaylistTrack.cover).label("cover"),
+            rn,
+        )
+        .where(
+            col(UserPlaylistTrack.playlist_id).in_(playlist_ids),
+            col(UserPlaylistTrack.cover).is_not(None),
+            col(UserPlaylistTrack.cover) != "",
+        )
+        .subquery()
+    )
+    covers_stmt = (
+        select(covers_subq.c.playlist_id, covers_subq.c.cover)
+        .where(covers_subq.c.rn <= 4)
+        .order_by(covers_subq.c.playlist_id.asc(), covers_subq.c.rn.asc())
+    )
+    covers_by_playlist: dict[int, list[str]] = {}
+    for pid, cover in (await db.exec(covers_stmt)).all():
+        if cover:
+            covers_by_playlist.setdefault(pid, []).append(cover)
+
+    result: list[UserPlaylistRead] = []
+    for p in playlists:
+        assert p.id is not None
+        cnt, total_dur = stats_by_playlist.get(p.id, (0, 0))
+        result.append(
+            UserPlaylistRead(
+                id=p.id,
+                name=p.name,
+                tracks_count=cnt,
+                duration=total_dur,
+                covers=covers_by_playlist.get(p.id, []),
+                created_at=p.created_at,
+                updated_at=p.updated_at,
+            )
+        )
+    return result
 
 
 @router.post("", response_model=UserPlaylistRead, status_code=status.HTTP_201_CREATED)
