@@ -102,6 +102,17 @@ class BaseMusicAdapter(ABC):
         """Fetch personalized recommendations/wave tracks for the authenticated user."""
         return []
 
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        """Fetch artist-radio tracks seeded by an artist ID/name or one of their tracks."""
+        return []
+
     def close(self) -> None: ...
     def __enter__(self) -> Self: return self
     def __exit__(self, *exc) -> None: self.close()

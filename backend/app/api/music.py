@@ -51,6 +51,7 @@ from app.schemas.music import (
     ArtistAlbumRead,
     ArtistAlbumSourceRead,
     ArtistProfileRead,
+    ArtistRadioResponse,
     ArtistRead,
     ArtistSourceRead,
     LikeRequest,
@@ -1284,6 +1285,83 @@ async def _build_artist_profile_response(
                 status_code=e.status_code,
             )
             for e in profile.errors
+        ],
+    )
+
+
+@router.get("/artists/radio", response_model=ArtistRadioResponse)
+async def get_artist_radio(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    name: str = Query(..., min_length=1, description="Artist name"),
+    source: Annotated[list[str] | None, Query(description="Known artist service:service_id pairs")] = None,
+    seed_track: Annotated[list[str] | None, Query(description="Optional seed service:track_id pairs")] = None,
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    exclude: Annotated[list[str] | None, Query(description="Track keys service:service_id to exclude")] = None,
+    limit: int = Query(20, ge=1, le=50),
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistRadioResponse:
+    """Build an endless artist-radio track batch across enabled services."""
+    from services.music.dto import Service as MusicService
+
+    target_services: list[MusicService] = list(services) if services else [MusicService.YANDEX, MusicService.YOUTUBE]
+    user_adapters: dict[MusicService, BaseMusicAdapter] = {}
+
+    if current_user and current_user.id:
+        stmt = select(UserServiceAccount).where(UserServiceAccount.user_id == current_user.id)
+        res = await db.exec(stmt)
+        user_accounts = {acc.service: acc for acc in res.all()}
+        for s_enum, acc in user_accounts.items():
+            if acc.is_active:
+                adapter = aggregator.create_user_adapter(
+                    s_enum,
+                    token=decrypt_secret(acc.token),
+                    extra_data=decrypt_secret(acc.extra_data),
+                )
+                if adapter:
+                    user_adapters[s_enum] = adapter
+        if not services and user_accounts:
+            target_services = [acc.service for acc in user_accounts.values() if acc.is_active]
+
+    def _parse_pairs(raw_items: list[str] | None) -> dict[MusicService, str]:
+        parsed: dict[MusicService, str] = {}
+        for raw in raw_items or []:
+            srv_str, sep, sid = raw.partition(":")
+            if not sep or not sid:
+                continue
+            try:
+                parsed[MusicService(srv_str)] = sid
+            except ValueError:
+                continue
+        return parsed
+
+    tracks, errors = await aggregator.get_artist_radio_aggregated(
+        artist_name=name,
+        known_sources=_parse_pairs(source),
+        seed_tracks=_parse_pairs(seed_track),
+        services=target_services,
+        adapters_by_service=user_adapters,
+        exclude=set(exclude or ()),
+        limit=limit,
+    )
+
+    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    tracks_out: list[TrackRead] = []
+    for t in tracks:
+        t_dict = t.to_frontend_dict()
+        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
+            t_dict["liked"] = True
+        tracks_out.append(TrackRead(**t_dict))
+
+    return ArtistRadioResponse(
+        tracks=tracks_out,
+        errors=[
+            ServiceErrorRead(
+                service=e.service.value,
+                kind=e.kind.value,
+                message=e.message,
+                status_code=e.status_code,
+            )
+            for e in errors
         ],
     )
 

@@ -18,7 +18,7 @@ export type AppContextValue = {
     onLogout: () => void
     onSearch: (query: string) => void
     onOpenSources: () => void
-    onPlayTrack: (track: Track, queue: Track[]) => void
+    onPlayTrack: (track: Track, queue: Track[], extend?: (count: number) => Track[]) => void
     onOpenArtist: (artist: ArtistRef) => void
 }
 

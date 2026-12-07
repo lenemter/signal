@@ -494,3 +494,31 @@ class VkMusicAdapter(BaseMusicAdapter):
             log.warning("VK get_personal_recommendations failed: %s", e)
             return []
         return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None][:limit]
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        seed = seed_track_id
+        if not seed and artist_name:
+            try:
+                res = self.search(artist_name, {SearchType.TRACK}, limit=5, offset=0)
+                norm_target = artist_name.casefold().strip()
+                matched = next(
+                    (t for t in res.tracks if any(a.casefold().strip() == norm_target for a in t.artists)),
+                    res.tracks[0] if res.tracks else None,
+                )
+                if matched is not None:
+                    seed = matched.service_id
+            except AdapterError as e:
+                log.warning("VK artist radio search failed for %r: %s", artist_name, e)
+                return []
+        if not seed:
+            return []
+        return self.get_similar_tracks(seed, limit=limit)

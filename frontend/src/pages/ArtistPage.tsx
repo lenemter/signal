@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Header from "../widgets/Header.tsx";
 import PlaylistView from "../widgets/PlaylistView.tsx";
 import TrackRow from "../entities/TrackRow.tsx";
 import PlaylistCover from "../entities/PlaylistCover.tsx";
 import { PlaylistCardSkeleton, TrackListSkeleton } from "../entities/Skeleton.tsx";
-import { fetchArtistProfile } from "../shared/api.ts";
+import { fetchArtistProfile, fetchArtistRadio } from "../shared/api.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
 import {
     deleteInflightArtistRequest,
@@ -17,6 +17,9 @@ import {
 import { coverUrl, fallbackCover } from "../shared/coverTemplates.ts";
 import { trackFromRead } from "../shared/music/convert.ts";
 import { getServiceName } from "../shared/music/services.ts";
+import { showToast } from "../shared/toast.ts";
+import { createWaveStream } from "../shared/waveStream.ts";
+import type { Track } from "../shared/types.ts";
 import type { ArtistAlbumRead, ArtistProfileRead, ServiceId } from "../shared/music/types.ts";
 import type { ArtistRef, SearchCollectionRef } from "../shared/route.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
@@ -108,6 +111,8 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
     const [isLoading, setIsLoading] = useState(initialCached === null);
     const [error, setError] = useState("");
     const [isBioExpanded, setIsBioExpanded] = useState(false);
+    const [isStartingRadio, setIsStartingRadio] = useState(false);
+    const radioPrefetchingRef = useRef(false);
 
     useEffect(() => {
         if (!servicesReady || getFreshArtistCache(cacheKey) !== null) {
@@ -178,6 +183,68 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
         () => (profile?.top_tracks ?? []).map(trackFromRead),
         [profile],
     );
+
+    async function handleStartRadio() {
+        if (!profile || isStartingRadio) {
+            return;
+        }
+        setIsStartingRadio(true);
+        const sourcesParam = profile.sources.map((s) => ({ service: s.service, serviceId: s.service_id }));
+        const seedTracksParam: { service: ServiceId, serviceId: string }[] = [];
+        for (const t of profile.top_tracks) {
+            if (!seedTracksParam.some((item) => item.service === t.service)) {
+                seedTracksParam.push({ service: t.service, serviceId: t.service_id });
+            }
+        }
+        try {
+            const res = await fetchArtistRadio({
+                name: profile.name,
+                sources: sourcesParam,
+                seedTracks: seedTracksParam,
+                services: activeServices,
+                limit: 20,
+            });
+            const initialTracks = res.tracks.map(trackFromRead);
+            if (initialTracks.length === 0) {
+                showToast("Не удалось подобрать треки для радио");
+                return;
+            }
+            const stream = createWaveStream(initialTracks, `artist-radio:${profile.name}:${Date.now()}`, [], {
+                onLowBuffer: (seenKeys) => {
+                    if (radioPrefetchingRef.current) {
+                        return;
+                    }
+                    radioPrefetchingRef.current = true;
+                    fetchArtistRadio({
+                        name: profile.name,
+                        sources: sourcesParam,
+                        seedTracks: seedTracksParam,
+                        services: activeServices,
+                        exclude: seenKeys.slice(-40),
+                        limit: 15,
+                    })
+                        .then((nextRes) => {
+                            const nextTracks: Track[] = nextRes.tracks.map(trackFromRead);
+                            if (nextTracks.length > 0) {
+                                stream.appendTracks(nextTracks);
+                            }
+                        })
+                        .catch(() => {})
+                        .finally(() => {
+                            radioPrefetchingRef.current = false;
+                        });
+                },
+            });
+            const first = stream.take(Math.min(5, initialTracks.length));
+            if (first.length > 0) {
+                onPlayTrack(first[0], first, stream.canRepeat ? stream.take : undefined);
+            }
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : "Не удалось запустить радио по исполнителю");
+        } finally {
+            setIsStartingRadio(false);
+        }
+    }
 
     if (selectedCollection) {
         return (
@@ -269,6 +336,14 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                                             <span>Слушать популярное</span>
                                         </button>
                                     )}
+                                    <button
+                                        type="button"
+                                        className="button outline-light"
+                                        disabled={isStartingRadio}
+                                        onClick={handleStartRadio}
+                                    >
+                                        <span>{isStartingRadio ? "Запускаем радио…" : "Радио"}</span>
+                                    </button>
                                     {profile.sources.length > 0 && (
                                         <div className="artist-sources">
                                             {profile.sources.map((src) => (

@@ -115,6 +115,11 @@ class ArtistProfileRead(BaseModel):
     errors: list[ServiceErrorRead] = []
 
 
+class ArtistRadioResponse(BaseModel):
+    tracks: list[TrackRead] = []
+    errors: list[ServiceErrorRead] = []
+
+
 class PlaylistRead(BaseModel):
     id: int
     service: str

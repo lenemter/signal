@@ -664,3 +664,39 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                     if len(out) >= limit:
                         return out
         return out
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        seed_vid = seed_track_id
+        profile_tracks: list[TrackDTO] = []
+        if not seed_vid and artist_id:
+            try:
+                profile = self.get_artist_profile(artist_id)
+                if profile and profile.top_tracks:
+                    profile_tracks = list(profile.top_tracks)
+                    seed_vid = profile_tracks[0].service_id
+            except AdapterError as e:
+                log.warning("YouTube Music artist radio profile fallback failed for %s: %s", artist_id, e)
+
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+        if seed_vid:
+            for t in self.get_similar_tracks(seed_vid, limit=limit):
+                if t.service_id not in seen_ids:
+                    seen_ids.add(t.service_id)
+                    out.append(t)
+        for t in profile_tracks:
+            if len(out) >= limit:
+                break
+            if t.service_id not in seen_ids:
+                seen_ids.add(t.service_id)
+                out.append(t)
+        return out[:limit]

@@ -2,6 +2,7 @@ import type { Service, User } from "./types.ts";
 import type {
     AlbumRead,
     ArtistProfileRead,
+    ArtistRadioResponse,
     DeviceCode,
     MusicSearchResponse,
     MyFavoritesResponse,
@@ -386,6 +387,33 @@ export async function fetchArtistProfile(params: {
         );
     }
     return requestJson(`/api/music/artists/lookup/profile?${qs}`);
+}
+
+export async function fetchArtistRadio(params: {
+    name: string
+    sources?: { service: ServiceId, serviceId: string }[]
+    seedTracks?: { service: ServiceId, serviceId: string }[]
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        name: params.name,
+        limit: String(params.limit ?? 20),
+    });
+    for (const src of params.sources ?? []) {
+        query.append("source", `${src.service}:${src.serviceId}`);
+    }
+    for (const seed of params.seedTracks ?? []) {
+        query.append("seed_track", `${seed.service}:${seed.serviceId}`);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/artists/radio?${query.toString()}`);
 }
 
 export async function fetchMyAlbums(): Promise<AlbumRead[]> {

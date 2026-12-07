@@ -89,6 +89,11 @@ export type ArtistProfileRead = {
     errors: ServiceError[]
 }
 
+export type ArtistRadioResponse = {
+    tracks: TrackRead[]
+    errors: ServiceError[]
+}
+
 export type PlaylistSearchResult = {
     id: number
     service: ServiceId

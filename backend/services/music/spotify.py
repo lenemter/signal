@@ -1078,6 +1078,65 @@ class SpotifyAdapter(BaseMusicAdapter):
 
         return out
 
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0 or (not artist_id and not seed_track_id and not artist_name):
+            return []
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+        seed_artist_ids = {artist_id} if artist_id else set()
+
+        if artist_id:
+            genres = self._get_artist_genres(artist_id)
+            if genres:
+                genre_tracks = self._search_tracks_by_genre(genres[0], limit=min(10, limit))
+                self._append_unique_tracks(
+                    out,
+                    genre_tracks,
+                    seen_ids,
+                    limit=limit,
+                    exclude_artist_ids=seed_artist_ids,
+                )
+
+            album_tracks = self._get_artist_album_tracks(artist_id, limit=min(20, limit))
+            self._append_unique_tracks(
+                out,
+                album_tracks,
+                seen_ids,
+                limit=limit,
+                exclude_artist_ids=seed_artist_ids,
+            )
+            self._append_unique_tracks(
+                out,
+                album_tracks,
+                seen_ids,
+                limit=limit,
+                max_added=8,
+            )
+
+        if len(out) < limit and seed_track_id:
+            similar = self.get_similar_tracks(seed_track_id, limit=limit)
+            self._append_unique_tracks(out, similar, seen_ids, limit=limit)
+
+        if len(out) < limit and artist_name:
+            for search_offset in (10, 20):
+                if len(out) >= limit:
+                    break
+                search_tracks = self._search_tracks_cached(artist_name, offset=search_offset, limit=10)
+                self._append_unique_tracks(out, search_tracks, seen_ids, limit=limit)
+
+        if not out and artist_id:
+            top_tracks = self._get_artist_top_tracks(artist_id)
+            self._append_unique_tracks(out, top_tracks, seen_ids, limit=limit)
+
+        return out[:limit]
+
     @classmethod
     def create_from_credentials(
         cls,

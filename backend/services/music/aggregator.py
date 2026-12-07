@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -106,6 +107,8 @@ class MusicAggregator:
         self._artist_id_index: dict[tuple[Service, str], tuple[float, str | None]] = {}
         self._artist_profile_cache: dict[str, tuple[float, AggregatedArtistProfile]] = {}
         self._artist_profile_inflight: dict[str, asyncio.Future[AggregatedArtistProfile | None]] = {}
+        self._artist_radio_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
+        self._artist_radio_used_seeds: dict[str, set[str]] = {}
         self._init_adapters()
 
     def _init_adapters(self) -> None:
@@ -865,6 +868,145 @@ class MusicAggregator:
         except Exception as e:  # noqa: BLE001
             log.warning("Personal recommendations failed for %s: %s", service.value, e)
             return []
+
+    async def get_artist_radio_aggregated(
+        self,
+        *,
+        artist_name: str,
+        known_sources: Mapping[Service, str] | None = None,
+        seed_tracks: Mapping[Service, str] | None = None,
+        services: Sequence[Service] = (),
+        adapters_by_service: Mapping[Service, BaseMusicAdapter] | None = None,
+        exclude: set[str] | None = None,
+        limit: int = 20,
+    ) -> tuple[list[TrackDTO], list[ServiceErrorDTO]]:
+        adapters = dict(adapters_by_service or {})
+        service_list = tuple(dict.fromkeys(services))
+        norm_name = self._norm_text(artist_name)
+        if not norm_name or limit <= 0:
+            return [], []
+
+        excluded = exclude or set()
+        cache_key = f"{norm_name}:{','.join(sorted(s.value for s in service_list))}"
+        now = time.monotonic()
+
+        cached = self._artist_radio_cache.get(cache_key)
+        if cached and (now - cached[0]) < 900.0:
+            available = [
+                t for t in cached[1]
+                if f"{t.service.value}:{t.service_id}" not in excluded
+            ]
+            if len(available) >= min(limit, 6) or not excluded:
+                return available[:limit], []
+
+        sources_map = dict(known_sources or {})
+        seeds_map = dict(seed_tracks or {})
+        errors: list[ServiceErrorDTO] = []
+
+        # If continuing an endless stream and cached pool ran low, walk to a fresh seed track
+        # (preferring tracks by other artists so radio expands outward instead of repeating)
+        if excluded and cached and cached[1]:
+            used = self._artist_radio_used_seeds.setdefault(cache_key, set())
+            for sid in seeds_map.values():
+                used.add(sid)
+            seeds_map.clear()
+            pool_by_svc: dict[Service, list[TrackDTO]] = {}
+            for t in cached[1]:
+                if t.service_id not in used:
+                    pool_by_svc.setdefault(t.service, []).append(t)
+            for svc, candidates in pool_by_svc.items():
+                other_artist = [
+                    t for t in candidates
+                    if all(self._norm_text(a) != norm_name for a in t.artists)
+                ]
+                pick = random.choice(other_artist or candidates)
+                seeds_map[svc] = pick.service_id
+                used.add(pick.service_id)
+
+        async def _fetch_one(svc: Service) -> list[TrackDTO]:
+            adapter = adapters.get(svc) or self.get_adapter(svc)
+            if adapter is None:
+                return []
+            artist_id = sources_map.get(svc)
+            if not artist_id:
+                hit, indexed_id = self._lookup_indexed_artist_id(svc, norm_name)
+                if hit and indexed_id:
+                    artist_id = indexed_id
+            seed_track_id = seeds_map.get(svc)
+            try:
+                if excluded and seed_track_id:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(adapter.get_similar_tracks, seed_track_id, limit),
+                        timeout=self.REQUEST_TIMEOUT_SECONDS,
+                    )
+                return await asyncio.wait_for(
+                    asyncio.to_thread(
+                        adapter.get_artist_radio,
+                        artist_id or "",
+                        artist_name=artist_name,
+                        seed_track_id=seed_track_id,
+                        limit=limit,
+                    ),
+                    timeout=self.REQUEST_TIMEOUT_SECONDS,
+                )
+            except AdapterError as e:
+                errors.append(
+                    ServiceErrorDTO(
+                        service=svc,
+                        kind=e.kind,
+                        message=_friendly_error_message(e.kind),
+                        status_code=e.status_code,
+                    )
+                )
+                return []
+            except TimeoutError:
+                errors.append(
+                    ServiceErrorDTO(
+                        service=svc,
+                        kind=ErrorKind.TIMEOUT,
+                        message=_friendly_error_message(ErrorKind.TIMEOUT),
+                    )
+                )
+                return []
+            except Exception as e:  # noqa: BLE001
+                log.warning("Artist radio failed for %s (%r): %s", svc.value, artist_name, e)
+                return []
+
+        tasks = [
+            _fetch_one(svc)
+            for svc in service_list
+            if svc not in (Service.LOCAL, Service.SOUNDCLOUD)
+        ]
+        batches = await asyncio.gather(*tasks) if tasks else []
+
+        raw_tracks: list[TrackDTO] = []
+        for batch in batches:
+            raw_tracks.extend(batch)
+
+        merged = self._aggregate_tracks(raw_tracks)
+        if len(merged) > 2:
+            random.shuffle(merged)
+
+        existing_pool = cached[1] if cached and (now - cached[0]) < 900.0 else []
+        seen_keys = {f"{t.service.value}:{t.service_id}" for t in existing_pool}
+        updated_pool = list(existing_pool)
+        for t in merged:
+            key = f"{t.service.value}:{t.service_id}"
+            if key not in seen_keys:
+                seen_keys.add(key)
+                updated_pool.append(t)
+
+        if updated_pool:
+            if len(self._artist_radio_cache) >= 100:
+                self._artist_radio_cache.clear()
+                self._artist_radio_used_seeds.clear()
+            self._artist_radio_cache[cache_key] = (now, updated_pool)
+
+        filtered = [
+            t for t in updated_pool
+            if f"{t.service.value}:{t.service_id}" not in excluded
+        ]
+        return filtered[:limit], errors
 
 
 aggregator = MusicAggregator()

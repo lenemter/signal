@@ -483,3 +483,51 @@ class YandexMusicAdapter(BaseMusicAdapter):
                 if len(out) >= limit:
                     break
         return out
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+
+        def _append(candidates: list[TrackDTO]) -> None:
+            for t in candidates:
+                if t.service_id in seen_ids:
+                    continue
+                seen_ids.add(t.service_id)
+                out.append(t)
+                if len(out) >= limit:
+                    break
+
+        if artist_id:
+            try:
+                with _translate_errors():
+                    station = self._client.rotor_station_tracks(f"artist:{artist_id}")
+                sequence = getattr(station, "sequence", None) or []
+                station_tracks = [
+                    t_dto
+                    for item in sequence
+                    if (t_dto := _to_track(getattr(item, "track", None))) is not None
+                ]
+                _append(station_tracks)
+            except AdapterError as e:
+                log.warning("Yandex artist radio rotor_station_tracks failed for %s: %s", artist_id, e)
+
+        effective_seed = seed_track_id
+        if len(out) < limit and not effective_seed and artist_id:
+            profile = self.get_artist_profile(artist_id)
+            if profile and profile.top_tracks:
+                effective_seed = profile.top_tracks[0].service_id
+                _append(list(profile.top_tracks))
+
+        if len(out) < limit and effective_seed:
+            _append(self.get_similar_tracks(effective_seed, limit=limit))
+
+        return out[:limit]
