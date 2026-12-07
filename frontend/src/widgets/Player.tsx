@@ -5,7 +5,7 @@ import Cover from "../entities/Cover.tsx";
 import MarqueeText from "../entities/MarqueeText.tsx";
 import { fallbackCover } from "../shared/coverTemplates.ts";
 import { formatTime } from "../shared/format.ts";
-import { setTrackLiked } from "../shared/favorites.ts";
+import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import { showToast } from "../shared/toast.ts";
 import { getTrim, MIN_TRIM_LENGTH, saveTrim, subscribeTrims } from "../shared/player/trims.ts";
@@ -47,7 +47,7 @@ function rangeStyle(value: number, max: number): CSSProperties {
 }
 
 function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile = false, isExpanded = false, isOpening = false, isClosing = false, onExpand, onCollapse }: PlayerProps) {
-    const [isLiked, setIsLiked] = useState(track.liked === true);
+    const isLiked = useIsTrackLiked(track);
     const [dragTime, setDragTime] = useState<number | null>(null);
     const volumeBeforeMute = useRef(0.7);
     const isDragging = useRef(false);
@@ -240,9 +240,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
     }
 
     function toggleLike() {
-        const newValue = !isLiked;
-        setIsLiked(newValue);
-        setTrackLiked(track, newValue).catch(() => setIsLiked(!newValue));
+        setTrackLiked(track, !isLiked).catch(() => {});
     }
 
     function toggleMute() {

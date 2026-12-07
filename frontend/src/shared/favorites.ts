@@ -14,9 +14,10 @@ type LikedEntry = {
 type LikesState = {
     entries: LikedEntry[]
     hiddenKeys: Set<string>
+    unlikedKeys?: Set<string>
 }
 
-const store = createSyncedStore<LikesState>(() => ({ entries: [], hiddenKeys: new Set() }));
+const store = createSyncedStore<LikesState>(() => ({ entries: [], hiddenKeys: new Set(), unlikedKeys: new Set() }));
 
 function getLikeKey(service: string, serviceId: string) {
     return service + ":" + serviceId;
@@ -42,6 +43,15 @@ export function selectLikedTracks(state: LikesState): Track[] {
 
 export function getLikedTracks(): Track[] {
     return selectLikedTracks(store.get());
+}
+
+export function useIsTrackLiked(track: Track): boolean {
+    const state = useLikesState();
+    const key = getTrackKey(track);
+    if (state.hiddenKeys.has(key) || state.unlikedKeys?.has(key)) {
+        return false;
+    }
+    return state.entries.some((entry) => entry.key === key) || track.liked === true;
 }
 
 export function isTrackLiked(service: string, serviceId: string) {
@@ -73,6 +83,7 @@ export function syncLikedCache(fetcher: () => Promise<Track[]>): Promise<void> {
         return {
             ...store.get(),
             entries: buildEntries(tracks),
+            unlikedKeys: new Set(),
         };
     });
 }
@@ -96,12 +107,16 @@ export async function setTrackLiked(track: Track, liked: boolean) {
     const before = store.get();
 
     const nextEntries = before.entries.filter((entry) => entry.key !== key);
+    const nextHidden = new Set(before.hiddenKeys);
+    const nextUnliked = new Set(before.unlikedKeys);
     if (liked) {
         nextEntries.push({ key, track: snapshot(track), likedAt: Date.now() });
+        nextHidden.delete(key);
+        nextUnliked.delete(key);
+    } else {
+        nextUnliked.add(key);
     }
-    const nextHidden = new Set(before.hiddenKeys);
-    nextHidden.delete(key);
-    store.set({ entries: nextEntries, hiddenKeys: nextHidden });
+    store.set({ entries: nextEntries, hiddenKeys: nextHidden, unlikedKeys: nextUnliked });
 
     if (!track.service || !track.serviceId) {
         return;

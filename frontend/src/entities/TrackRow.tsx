@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo } from "react";
 import Cover from "./Cover.tsx";
 import { useAppContext } from "../shared/AppContext.tsx";
 import { fallbackCover } from "../shared/coverTemplates.ts";
@@ -6,7 +6,7 @@ import { formatTime } from "../shared/format.ts";
 import { playedDuration } from "../shared/player/trims.ts";
 import type { Service, Track } from "../shared/types.ts";
 import { getServiceName } from "../shared/music/services.ts";
-import { setTrackLiked } from "../shared/favorites.ts";
+import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import PlusIcon from "../shared/icons/plus.svg?react";
 import CloseIcon from "../shared/icons/close.svg?react";
@@ -28,7 +28,7 @@ type TrackRowProps = {
 
 function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, removeTitle = "Убрать из плейлиста", onUnavailableClick }: TrackRowProps) {
     const { onOpenArtist } = useAppContext();
-    const [isLiked, setIsLiked] = useState(track.liked === true);
+    const isLiked = useIsTrackLiked(track);
 
     const artistNames = track.artists && track.artists.length > 1
         ? track.artists
@@ -119,9 +119,7 @@ function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, remove
                 title={isLiked ? "Убрать из избранного" : "В избранное"}
                 onClick={(event) => {
                     event.stopPropagation();
-                    const newValue = !isLiked;
-                    setIsLiked(newValue);
-                    setTrackLiked(track, newValue).catch(() => setIsLiked(!newValue));
+                    setTrackLiked(track, !isLiked).catch(() => {});
                 }}
             >
                 {isLiked ? <HeartFilledIcon/> : <HeartIcon/>}
