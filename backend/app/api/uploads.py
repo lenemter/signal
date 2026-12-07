@@ -39,6 +39,7 @@ from app.core.streaming import (
     verify_stream_signature,
 )
 from app.database import get_db
+from app.models.playlist import UserPlaylist, UserPlaylistTrack
 from app.models.trim import UserTrackTrim
 from app.models.upload import UserUpload
 from app.models.user import User
@@ -392,6 +393,15 @@ async def delete_upload(
             col(UserTrackTrim.user_id) == current_user.id,
             col(UserTrackTrim.service) == Service.LOCAL.value,
             col(UserTrackTrim.service_id) == str(upload_id),
+        )
+    )
+    await db.exec(
+        delete(UserPlaylistTrack).where(
+            col(UserPlaylistTrack.playlist_id).in_(
+                select(UserPlaylist.id).where(UserPlaylist.user_id == current_user.id)
+            ),
+            col(UserPlaylistTrack.service) == Service.LOCAL.value,
+            col(UserPlaylistTrack.service_id) == str(upload_id),
         )
     )
     await db.delete(upload)

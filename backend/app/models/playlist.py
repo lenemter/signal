@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
 from app.models.common import service_column
@@ -11,6 +11,9 @@ from services.music.dto import Service
 
 class UserPlaylist(SQLModel, table=True):
     __tablename__ = "user_playlists"
+    __table_args__ = (
+        UniqueConstraint("user_id", "normalized_name", name="uq_user_playlist_name"),
+    )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
     user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
@@ -33,7 +36,14 @@ class UserPlaylistTrack(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    playlist_id: int = Field(foreign_key="user_playlists.id", index=True, nullable=False)
+    playlist_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("user_playlists.id", ondelete="CASCADE"),
+            index=True,
+            nullable=False,
+        )
+    )
     position: int = Field(default=0, nullable=False)
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)

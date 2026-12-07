@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PlaybackInfo(BaseModel):
@@ -61,13 +61,13 @@ class AlbumRead(BaseModel):
 
 
 class SaveAlbumRequest(BaseModel):
-    title: str | None = None
-    subtitle: str | None = None
-    artist: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+    subtitle: str | None = Field(default=None, max_length=255)
+    artist: str | None = Field(default=None, max_length=255)
     year: int | None = None
-    cover: str | None = None
-    tracks_count: int | None = None
-    external_url: str | None = None
+    cover: str | None = Field(default=None, max_length=1000)
+    tracks_count: int | None = Field(default=None, ge=0)
+    external_url: str | None = Field(default=None, max_length=1000)
 
 
 class ArtistRead(BaseModel):

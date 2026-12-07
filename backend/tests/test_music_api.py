@@ -797,6 +797,26 @@ def test_user_service_albums_sync_and_removal(client: TestClient):
     r4 = client.get("/api/music/me/albums", headers=headers)
     assert len(r4.json()) == 1
 
+    # When album is removed on the external service, next sync removes stale from_service record
+    with patch("app.api.music._LIBRARY_CACHE_TTL", 0.0), patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        r5 = client.get("/api/music/me/albums", headers=headers)
+        assert r5.status_code == 200
+        assert r5.json() == []
+
+
+def test_save_album_length_validation(client: TestClient):
+    headers = get_auth_headers(client, "albumlen@example.com")
+    resp = client.put(
+        "/api/music/albums/youtube/MPREb_999/library",
+        json={"title": "x" * 256},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
 
 
 
