@@ -61,16 +61,68 @@ const SIZED_GOOGLE_IMAGE = /^(https:\/\/[^/]*(googleusercontent\.com|ggpht\.com)
 
 const SIZED_YANDEX_IMAGE = /^(https:\/\/[^/]*yandex\.net\/[^?#]*\/)\d{2,3}x\d{2,3}$/;
 
-export function hiResCover(url: string): string;
-export function hiResCover(url: string | undefined): string | undefined;
-export function hiResCover(url: string | undefined) {
+const SIZED_SPOTIFY_ALBUM_IMAGE = /^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)(?:b273|1e02|4851)([0-9a-f]+)$/i;
+
+const SIZED_SPOTIFY_ARTIST_IMAGE = /^(https:\/\/i\.scdn\.co\/image\/ab6761610000)(?:e5eb|5174|f178)([0-9a-f]+)$/i;
+
+export type CoverSize = "small" | "row" | "now-playing" | "card";
+
+const GOOGLE_DIM: Record<CoverSize, number> = {
+    small: 80,
+    row: 160,
+    "now-playing": 160,
+    card: 600,
+};
+
+const YANDEX_DIM: Record<CoverSize, string> = {
+    small: "100x100",
+    row: "200x200",
+    "now-playing": "200x200",
+    card: "600x600",
+};
+
+const SPOTIFY_ALBUM_CODE: Record<CoverSize, string> = {
+    small: "4851", // 64x64
+    row: "4851", // 64x64 (rendered at 44x44)
+    "now-playing": "1e02", // 300x300
+    card: "1e02", // 300x300
+};
+
+const SPOTIFY_ARTIST_CODE: Record<CoverSize, string> = {
+    small: "f178", // 160x160
+    row: "f178", // 160x160
+    "now-playing": "5174", // 320x320
+    card: "5174", // 320x320
+};
+
+export function sizedCover(url: string, size: CoverSize): string;
+export function sizedCover(url: string | undefined, size: CoverSize): string | undefined;
+export function sizedCover(url: string | undefined, size: CoverSize) {
     if (!url) {
         return url;
     }
     const google = url.match(SIZED_GOOGLE_IMAGE);
     if (google) {
-        return google[1] + "=w1200-h1200-l90-rj";
+        const dim = GOOGLE_DIM[size];
+        return `${google[1]}=w${dim}-h${dim}-l90-rj`;
     }
     const yandex = url.match(SIZED_YANDEX_IMAGE);
-    return yandex ? yandex[1] + "1000x1000" : url;
+    if (yandex) {
+        return yandex[1] + YANDEX_DIM[size];
+    }
+    const spotifyAlbum = url.match(SIZED_SPOTIFY_ALBUM_IMAGE);
+    if (spotifyAlbum) {
+        return spotifyAlbum[1] + SPOTIFY_ALBUM_CODE[size] + spotifyAlbum[2];
+    }
+    const spotifyArtist = url.match(SIZED_SPOTIFY_ARTIST_IMAGE);
+    if (spotifyArtist) {
+        return spotifyArtist[1] + SPOTIFY_ARTIST_CODE[size] + spotifyArtist[2];
+    }
+    return url;
+}
+
+export function hiResCover(url: string): string;
+export function hiResCover(url: string | undefined): string | undefined;
+export function hiResCover(url: string | undefined) {
+    return sizedCover(url, "card");
 }
