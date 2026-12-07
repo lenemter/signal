@@ -589,7 +589,7 @@ class MusicAggregator:
         try:
             if not hit:
                 res = await asyncio.wait_for(
-                    asyncio.to_thread(adapter.search, artist_name, {SearchType.ARTIST}, 3, 0),
+                    asyncio.to_thread(adapter.search, artist_name, frozenset({SearchType.ARTIST}), 3, 0),
                     timeout=self.REQUEST_TIMEOUT_SECONDS,
                 )
                 exact = next((a for a in res.artists if self._norm_text(a.name) == norm), None)
@@ -737,7 +737,7 @@ class MusicAggregator:
         if local_adapter is not None:
             norm_target = self._norm_text(canonical_name)
             try:
-                local_res = local_adapter.search(canonical_name, {SearchType.TRACK}, 20, 0)
+                local_res = local_adapter.search(canonical_name, frozenset({SearchType.TRACK}), 20, 0)
                 local_tracks = [
                     t for t in local_res.tracks
                     if any(self._norm_text(a) == norm_target for a in t.artists)

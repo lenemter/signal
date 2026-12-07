@@ -508,7 +508,7 @@ class VkMusicAdapter(BaseMusicAdapter):
         seed = seed_track_id
         if not seed and artist_name:
             try:
-                res = self.search(artist_name, {SearchType.TRACK}, limit=5, offset=0)
+                res = self.search(artist_name, frozenset({SearchType.TRACK}), limit=5, offset=0)
                 norm_target = artist_name.casefold().strip()
                 matched = next(
                     (t for t in res.tracks if any(a.casefold().strip() == norm_target for a in t.artists)),

@@ -101,7 +101,7 @@ async def _resolve_track_on_spotify(
     async with semaphore:
         try:
             res = await asyncio.wait_for(
-                asyncio.to_thread(spotify_adapter.search, query, {SearchType.TRACK}, 1, 0),
+                asyncio.to_thread(spotify_adapter.search, query, frozenset({SearchType.TRACK}), 1, 0),
                 timeout=8.0,
             )
             matched = res.tracks[0] if res.tracks else None
@@ -137,7 +137,7 @@ async def _expand_via_ytm_for_spotify(
 
     try:
         ytm_search = await asyncio.wait_for(
-            asyncio.to_thread(ytm_adapter.search, query, {SearchType.TRACK}, 1, 0),
+            asyncio.to_thread(ytm_adapter.search, query, frozenset({SearchType.TRACK}), 1, 0),
             timeout=8.0,
         )
     except Exception as exc:  # noqa: BLE001
