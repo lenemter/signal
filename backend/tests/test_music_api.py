@@ -667,5 +667,136 @@ def test_hide_and_unhide_service_playlist(client: TestClient):
     assert client.post("/api/music/playlists/unknown/p1/hide", headers=headers).status_code == 422
 
 
+def test_user_saved_albums_library(client: TestClient):
+    headers = get_auth_headers(client, "albumuser@example.com")
+
+    # Initially empty
+    resp = client.get("/api/music/me/albums", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+    # Save album with metadata
+    save_resp = client.put(
+        "/api/music/albums/youtube/MPREb_123/library",
+        json={
+            "title": "Test Album",
+            "subtitle": "Test Artist · 2024",
+            "artist": "Test Artist",
+            "year": 2024,
+            "cover": "https://img/cover.jpg",
+            "tracks_count": 10,
+            "external_url": "https://music.youtube.com/browse/MPREb_123",
+        },
+        headers=headers,
+    )
+    assert save_resp.status_code == 200
+    saved = save_resp.json()
+    assert saved["service"] == "youtube"
+    assert saved["service_id"] == "MPREb_123"
+    assert saved["title"] == "Test Album"
+    assert saved["tracks_count"] == 10
+
+    # List returns saved album
+    list_resp = client.get("/api/music/me/albums", headers=headers)
+    assert list_resp.status_code == 200
+    items = list_resp.json()
+    assert len(items) == 1
+    assert items[0]["service_id"] == "MPREb_123"
+
+    # Upsert updates existing record without duplicating
+    update_resp = client.put(
+        "/api/music/albums/youtube/MPREb_123/library",
+        json={"title": "Test Album Deluxe", "tracks_count": 12},
+        headers=headers,
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["title"] == "Test Album Deluxe"
+    assert len(client.get("/api/music/me/albums", headers=headers).json()) == 1
+
+    # Remove album (idempotent)
+    del_resp = client.delete("/api/music/albums/youtube/MPREb_123/library", headers=headers)
+    assert del_resp.status_code == 204
+    del_resp2 = client.delete("/api/music/albums/youtube/MPREb_123/library", headers=headers)
+    assert del_resp2.status_code == 204
+    assert client.get("/api/music/me/albums", headers=headers).json() == []
+
+
+def test_user_service_albums_sync_and_removal(client: TestClient):
+    from services.music.dto import AlbumDTO, Service
+
+    headers = get_auth_headers(client, "spotifyalbums@example.com")
+
+    # Connect external service account (using Yandex mock as in sibling tests)
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Album Sync User"
+    mock_ym_client.me.account.login = "album_sync_login"
+    mock_ym_client.me.account.uid = 888
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        conn_resp = client.post(
+            "/api/services/yandex/connect",
+            json={"token": "sync_tok_123"},
+            headers=headers,
+        )
+    assert conn_resp.status_code == 200
+
+    remote_albums = [
+        AlbumDTO(
+            service=Service.YANDEX,
+            service_id="alb_sp_1",
+            title="Synced Album 1",
+            subtitle="Artist · 2023",
+            artist="Artist",
+            year=2023,
+            tracks_count=11,
+        )
+    ]
+
+    with patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums:
+        # 1st call syncs from service into DB
+        r1 = client.get("/api/music/me/albums", headers=headers)
+        assert r1.status_code == 200
+        assert len(r1.json()) == 1
+        assert r1.json()[0]["service_id"] == "alb_sp_1"
+        assert mock_get_albums.call_count == 1
+
+        # 2nd call within TTL reads from DB without hitting service
+        r2 = client.get("/api/music/me/albums", headers=headers)
+        assert r2.status_code == 200
+        assert len(r2.json()) == 1
+        assert mock_get_albums.call_count == 1
+
+    # Remove synced album -> marks removed=True in DB
+    del_resp = client.delete("/api/music/albums/yandex/alb_sp_1/library", headers=headers)
+    assert del_resp.status_code == 204
+    assert client.get("/api/music/me/albums", headers=headers).json() == []
+
+    # Even if TTL expires and service still returns alb_sp_1, removed=True is preserved
+    with patch("app.api.music._LIBRARY_CACHE_TTL", 0.0), patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums_2:
+        r3 = client.get("/api/music/me/albums", headers=headers)
+        assert r3.status_code == 200
+        assert r3.json() == []
+        assert mock_get_albums_2.call_count == 1
+
+    # Re-adding restores removed=False
+    put_resp = client.put(
+        "/api/music/albums/yandex/alb_sp_1/library",
+        json={"title": "Synced Album 1"},
+        headers=headers,
+    )
+    assert put_resp.status_code == 200
+    r4 = client.get("/api/music/me/albums", headers=headers)
+    assert len(r4.json()) == 1
+
+
 
 

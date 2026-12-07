@@ -61,3 +61,43 @@ class HiddenServicePlaylist(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
     )
+
+
+class UserSavedAlbum(SQLModel, table=True):
+    __tablename__ = "user_saved_albums"
+    __table_args__ = (
+        UniqueConstraint("user_id", "service", "service_id", name="uq_user_saved_album"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True, index=True)
+    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    service: Service = Field(sa_column=service_column())
+    service_id: str = Field(max_length=255, index=True, nullable=False)
+    title: str = Field(max_length=255, nullable=False)
+    subtitle: str = Field(default="Альбом", max_length=255, nullable=False)
+    artist: str | None = Field(default=None, max_length=255)
+    year: int | None = Field(default=None)
+    cover: str | None = Field(default=None, max_length=1000)
+    tracks_count: int = Field(default=0, nullable=False)
+    external_url: str | None = Field(default=None, max_length=1000)
+    from_service: bool = Field(default=False, nullable=False)
+    removed: bool = Field(default=False, nullable=False)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )
+
+
+class UserServiceAlbumSync(SQLModel, table=True):
+    __tablename__ = "user_service_album_syncs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "service", name="uq_user_service_album_sync"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True, index=True)
+    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    service: Service = Field(sa_column=service_column())
+    synced_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )

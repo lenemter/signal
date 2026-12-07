@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Navbar from "./widgets/Navbar.tsx";
 import Header from "./widgets/Header.tsx";
 import MainPage from "./pages/MainPage.tsx";
@@ -22,6 +22,7 @@ import { AppContext } from "./shared/AppContext.tsx";
 import { dropTrim } from "./shared/player/trims.ts";
 import { usePlaylists } from "./shared/usePlaylists.ts";
 import { homeRoute } from "./shared/route.ts";
+import type { SearchCollectionRef } from "./shared/route.ts";
 import { useOverlayHistory } from "./shared/useOverlayHistory.ts";
 import type { LibraryPlaylist } from "./shared/usePlaylists.ts";
 import { createPlaylist, deletePlaylist, renamePlaylist, subscribeAddToPlaylist } from "./shared/playlists.ts";
@@ -87,7 +88,7 @@ function App() {
         openOverlay,
         closeOverlay,
     } = useOverlayHistory(isMobile, hasDialog, closeDialogs);
-    const { page, query: searchQuery, playlistId: openPlaylistId } = route;
+    const { page, query: searchQuery, playlistId: openPlaylistId, collection: searchCollection = null } = route;
 
     const activeWaveSeed = player.isEndless ? waveSeed : isWaveResumed ? undefined : waveSeed;
 
@@ -202,7 +203,11 @@ function App() {
     }
 
     function setSearchQuery(query: string) {
-        navigate({ ...route, query });
+        navigate({ ...route, query, collection: null });
+    }
+
+    function openSearchCollection(collection: SearchCollectionRef | null) {
+        navigate({ page: "search", playlistId: null, query: searchQuery, collection });
     }
 
     async function handleNameSubmit(name: string) {
@@ -254,9 +259,10 @@ function App() {
     async function loadServiceStatuses() {
         try {
             setServices(await fetchServices());
-            setServicesReady(true);
         } catch {
             setServices(defaultServices);
+        } finally {
+            setServicesReady(true);
         }
     }
 
@@ -320,9 +326,12 @@ function App() {
         navigate(homeRoute, true);
     }
 
-    const searchServices = services
-        .filter((service) => service.linked && service.online && !disabledSearchServices.includes(service.id))
-        .map((service) => service.id);
+    const searchServices = useMemo(
+        () => services
+            .filter((service) => service.linked && service.online && !disabledSearchServices.includes(service.id))
+            .map((service) => service.id),
+        [services, disabledSearchServices],
+    );
 
     function toggleSearchService(id: ServiceId, solo = false) {
         if (solo) {
@@ -349,6 +358,7 @@ function App() {
           value={{
               user,
               services,
+              servicesReady,
               searchServices,
               files,
               currentTrack,
@@ -411,6 +421,8 @@ function App() {
                   recentTracks={recentTracks}
                   continuePlaylists={continuePlaylists}
                   searchQuery={searchQuery}
+                  searchCollection={searchCollection}
+                  onOpenSearchCollection={openSearchCollection}
                   onOpenPlaylist={openPlaylist}
                   onPlayWave={playWave}
                   onRemoveRecent={(track) => {

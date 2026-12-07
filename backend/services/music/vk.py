@@ -28,6 +28,7 @@ from vkpymusic.vk_api import VkApiException
 
 from .base import AdapterError, BaseMusicAdapter
 from .dto import (
+    AlbumDTO,
     ArtistDTO,
     ErrorKind,
     PlaylistDTO,
@@ -111,6 +112,23 @@ def _to_track(s: Any, *, with_url: bool = False) -> TrackDTO | None:
         direct_audio_url=url if (with_url and url and url.startswith("http")) else None,
         external_url=f"{_WEB_URL}/audio{ref}",
         artwork_url=None,
+    )
+
+
+def _to_album(p: Any, tracks: tuple[TrackDTO, ...] | None = None) -> AlbumDTO | None:
+    if p is None or p.owner_id is None or p.playlist_id is None or not _none_if_empty(p.title):
+        return None
+    access_key = _none_if_empty(p.access_key)
+    ref = _audio_ref(p.owner_id, p.playlist_id, access_key)
+    return AlbumDTO(
+        service=Service.VK,
+        service_id=ref,
+        title=str(p.title).strip(),
+        subtitle=_none_if_empty(p.description) or "Альбом · VK Музыка",
+        tracks_count=p.count,
+        artwork_url=_none_if_empty(p.photo),
+        external_url=f"{_WEB_URL}/music/album/{ref}",
+        tracks=tracks,
     )
 
 
@@ -201,6 +219,7 @@ class VkMusicAdapter(BaseMusicAdapter):
         count = min(limit, _PAGE_SIZE)
         cur_offset = max(offset, 0)
         tracks: tuple[TrackDTO, ...] = ()
+        albums: tuple[AlbumDTO, ...] = ()
         playlists: tuple[PlaylistDTO, ...] = ()
         errors: tuple[ServiceErrorDTO, ...] = ()
         has_more = False
@@ -211,6 +230,14 @@ class VkMusicAdapter(BaseMusicAdapter):
             raw_songs = songs or []
             tracks = tuple(dt for s in raw_songs if (dt := _to_track(s)))[:limit]
             if len(raw_songs) >= count:
+                has_more = True
+
+        if SearchType.ALBUM in types:
+            with self._throttled(), _translate_errors():
+                found_albums = self._vk.search_albums_by_text(query, count=count, offset=cur_offset)
+            raw_albums = found_albums or []
+            albums = tuple(dalb for a in raw_albums if (dalb := _to_album(a)))[:limit]
+            if len(raw_albums) >= count:
                 has_more = True
 
         if SearchType.PLAYLIST in types:
@@ -225,7 +252,7 @@ class VkMusicAdapter(BaseMusicAdapter):
             errors += (ServiceErrorDTO(service=Service.VK, kind=ErrorKind.NOT_SUPPORTED,
                                        message="Поиск артистов в VK не поддерживается"),)
 
-        return SearchResultDTO(query=query, tracks=tracks, playlists=playlists, errors=errors, has_more=has_more)
+        return SearchResultDTO(query=query, tracks=tracks, albums=albums, playlists=playlists, errors=errors, has_more=has_more)
 
     def _fetch_song(self, service_id: str) -> Any | None:
         sid = service_id.strip()
@@ -291,7 +318,7 @@ class VkMusicAdapter(BaseMusicAdapter):
                 break
         return None
 
-    def get_playlist(self, service_id: str) -> PlaylistDTO | None:
+    def _fetch_collection_raw(self, service_id: str) -> tuple[Any | None, tuple[TrackDTO, ...], str, int, int] | None:
         m = _PLAYLIST_ID_RE.match(service_id.strip())
         if not m:
             raise AdapterError(ErrorKind.UNKNOWN,
@@ -331,15 +358,39 @@ class VkMusicAdapter(BaseMusicAdapter):
             raise
 
         tracks = tuple(d for s in songs if (d := _to_track(s)))
+        ref = _audio_ref(owner_id, playlist_id, key)
+        return meta, tracks, ref, owner_id, playlist_id
+
+    def get_playlist(self, service_id: str) -> PlaylistDTO | None:
+        raw = self._fetch_collection_raw(service_id)
+        if raw is None:
+            return None
+        meta, tracks, ref, owner_id, playlist_id = raw
         if meta is not None:
             return _to_playlist(meta, tracks=tracks)
-        ref = _audio_ref(owner_id, playlist_id, key)
         return PlaylistDTO(
             service=Service.VK,
             service_id=ref,
             title=f"Плейлист VK {owner_id}_{playlist_id}",
             tracks_count=len(tracks),
             external_url=f"{_WEB_URL}/music/playlist/{ref}",
+            tracks=tracks,
+        )
+
+    def get_album(self, service_id: str) -> AlbumDTO | None:
+        raw = self._fetch_collection_raw(service_id)
+        if raw is None:
+            return None
+        meta, tracks, ref, owner_id, playlist_id = raw
+        if meta is not None:
+            return _to_album(meta, tracks=tracks)
+        return AlbumDTO(
+            service=Service.VK,
+            service_id=ref,
+            title=f"Альбом VK {owner_id}_{playlist_id}",
+            subtitle="Альбом · VK Музыка",
+            tracks_count=len(tracks),
+            external_url=f"{_WEB_URL}/music/album/{ref}",
             tracks=tracks,
         )
 

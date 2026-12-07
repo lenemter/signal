@@ -22,6 +22,7 @@ from ytmusicapi.exceptions import YTMusicError
 
 from .base import AdapterError, BaseMusicAdapter
 from .dto import (
+    AlbumDTO,
     ArtistDTO,
     ErrorKind,
     PlaybackDTO,
@@ -41,6 +42,7 @@ _WEB_URL = "https://music.youtube.com"
 _SEARCH_FILTERS: dict[SearchType, Any] = {
     SearchType.TRACK: "songs",
     SearchType.ARTIST: "artists",
+    SearchType.ALBUM: "albums",
     SearchType.PLAYLIST: "playlists",
 }
 
@@ -128,7 +130,8 @@ def _artist_refs(item: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]
     return names, (ids if names and len(ids) == len(names) else ())
 
 
-def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = None) -> TrackDTO | None:
+def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = None,
+              fallback_artwork_url: str | None = None) -> TrackDTO | None:
     if not item:
         return None
     vid = item.get("videoId")
@@ -153,7 +156,7 @@ def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = Non
         playback=PlaybackDTO(kind=PlaybackKind.YOUTUBE_IFRAME, ref=vid) if is_playable else None,
         direct_audio_url=direct_audio_url,
         external_url=f"{_WEB_URL}/watch?v={vid}",
-        artwork_url=_best_thumbnail(item.get("thumbnails") or item.get("thumbnail")),
+        artwork_url=_best_thumbnail(item.get("thumbnails") or item.get("thumbnail")) or fallback_artwork_url,
     )
 
 
@@ -172,6 +175,50 @@ def _to_artist(item: dict[str, Any] | None, *, channel_id: str | None = None) ->
         name=str(name),
         artwork_url=_best_thumbnail(item.get("thumbnails")),
         external_url=f"{_WEB_URL}/channel/{cid}",
+    )
+
+
+def _parse_year(value: Any) -> int | None:
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, str):
+        m = re.search(r"\b(19|20)\d{2}\b", value)
+        if m:
+            return int(m.group(0))
+    return None
+
+
+def _to_album(item: dict[str, Any] | None, *, tracks: tuple[TrackDTO, ...] | None = None,
+              browse_id: str | None = None) -> AlbumDTO | None:
+    if not item:
+        return None
+    aid = str(browse_id or item.get("browseId") or item.get("id") or "").strip()
+    title = item.get("title")
+    if not aid or not title:
+        return None
+
+    names, _ = _artist_refs(item)
+    artist_display = ", ".join(names) if names else None
+    year = _parse_year(item.get("year"))
+
+    count = item.get("trackCount")
+    if not isinstance(count, int):
+        count = len(tracks) if tracks is not None else None
+
+    parts = [p for p in (artist_display, str(year) if year else None) if p]
+    subtitle = " · ".join(parts) if parts else "Альбом"
+
+    return AlbumDTO(
+        service=Service.YOUTUBE,
+        service_id=aid,
+        title=str(title),
+        subtitle=subtitle,
+        artist=artist_display,
+        year=year,
+        tracks_count=count,
+        artwork_url=_best_thumbnail(item.get("thumbnails")),
+        external_url=f"{_WEB_URL}/browse/{aid}",
+        tracks=tracks,
     )
 
 
@@ -291,6 +338,7 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         fetch_limit = min(cur_offset + limit, 200)
         tracks: tuple[TrackDTO, ...] = ()
         artists: tuple[ArtistDTO, ...] = ()
+        albums: tuple[AlbumDTO, ...] = ()
         playlists: tuple[PlaylistDTO, ...] = ()
         has_more = False
 
@@ -308,10 +356,12 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 tracks = tuple(dt for i in page_items if (dt := _to_track(i)))[:limit]
             elif search_type is SearchType.ARTIST:
                 artists = tuple(da for i in page_items if (da := _to_artist(i)))[:limit]
+            elif search_type is SearchType.ALBUM:
+                albums = tuple(dalb for i in page_items if (dalb := _to_album(i)))[:limit]
             else:
                 playlists = tuple(dp for i in page_items if (dp := _to_playlist(i)))[:limit]
 
-        return SearchResultDTO(query=query, tracks=tracks, artists=artists, playlists=playlists, has_more=has_more)
+        return SearchResultDTO(query=query, tracks=tracks, artists=artists, albums=albums, playlists=playlists, has_more=has_more)
 
     def get_track(self, service_id: str) -> TrackDTO | None:
         vid = service_id.partition(":")[0].strip()
@@ -343,6 +393,24 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 return None
             raise
         return _to_artist(data, channel_id=cid)
+
+    def get_album(self, service_id: str) -> AlbumDTO | None:
+        aid = service_id.strip()
+        if not aid:
+            raise AdapterError(ErrorKind.UNKNOWN, "Пустой id альбома")
+        try:
+            with _translate_errors():
+                data = self._yt.get_album(aid)
+        except AdapterError as e:
+            if e.kind is ErrorKind.UNAVAILABLE:
+                return None
+            raise
+        if not data:
+            return None
+        album_cover = _best_thumbnail(data.get("thumbnails"))
+        items = [t for t in data.get("tracks") or [] if isinstance(t, dict)]
+        tracks = tuple(d for i in items if (d := _to_track(i, fallback_artwork_url=album_cover)))
+        return _to_album(data, tracks=tracks, browse_id=aid)
 
     def get_playlist(self, service_id: str) -> PlaylistDTO | None:
         pid = service_id.strip().removeprefix("VL")

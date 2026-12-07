@@ -591,35 +591,22 @@ class SpotifyAdapter(BaseMusicAdapter):
                 break
             offset += len(items)
 
-        # Also include saved albums from user's Spotify library
-        alb_offset = 0
-        try:
-            while len(result) < limit:
-                page_limit = min(50, limit - len(result))
-                data = self._request("GET", "/me/albums", params={"offset": alb_offset, "limit": page_limit}) or {}
-                items = data.get("items") or []
-                for entry in items:
-                    alb_raw = entry.get("album") if isinstance(entry, dict) else None
-                    if alb_dto := _to_album(alb_raw):
-                        result.append(
-                            PlaylistDTO(
-                                service=Service.SPOTIFY,
-                                service_id=f"album:{alb_dto.service_id}",
-                                title=alb_dto.title,
-                                owner_name=alb_dto.artist,
-                                tracks_count=alb_dto.tracks_count,
-                                artwork_url=alb_dto.artwork_url,
-                                external_url=alb_dto.external_url,
-                            )
-                        )
-                if not data.get("next") or len(items) < page_limit:
-                    break
-                alb_offset += len(items)
-        except AdapterError as exc:
-            if exc.kind != ErrorKind.RATE_LIMIT or not result:
-                raise
-            log.warning("Spotify /me/albums hit rate limit; returning %d playlists already loaded", len(result))
+        return result[:limit]
 
+    def get_user_albums(self, account_id: str | None = None, limit: int = 50) -> list[AlbumDTO]:
+        result: list[AlbumDTO] = []
+        alb_offset = 0
+        while len(result) < limit:
+            page_limit = min(50, limit - len(result))
+            data = self._request("GET", "/me/albums", params={"offset": alb_offset, "limit": page_limit}) or {}
+            items = data.get("items") or []
+            for entry in items:
+                alb_raw = entry.get("album") if isinstance(entry, dict) else None
+                if alb_dto := _to_album(alb_raw):
+                    result.append(alb_dto)
+            if not data.get("next") or len(items) < page_limit:
+                break
+            alb_offset += len(items)
         return result[:limit]
 
     def sync_user_favorites(

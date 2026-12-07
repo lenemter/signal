@@ -63,6 +63,14 @@ class BaseMusicAdapter(ABC):
         """Fetch user's playlists for this service."""
         return []
 
+    def get_user_albums(
+        self,
+        account_id: str | None = None,
+        limit: int = 50,
+    ) -> list[AlbumDTO]:
+        """Fetch user's saved albums for this service."""
+        return []
+
     def get_user_favorites(
         self,
         account_id: str | None = None,
