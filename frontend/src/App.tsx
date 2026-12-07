@@ -12,7 +12,7 @@ import { loadSession, saveSession } from "./shared/player/session.ts";
 import { createWaveStream } from "./shared/waveStream.ts";
 import type { Service, Track, User, UserFile } from "./shared/types.ts";
 import type { ServiceId } from "./shared/music/types.ts";
-import { fetchMe, fetchNextWaveTracks, fetchServices, loadUser, refreshTokens, sendRecommendationFeedback, subscribeAuthExpired } from "./shared/api.ts";
+import { fetchMe, fetchNextWaveTracks, fetchServices, fetchTrackRadio, loadUser, refreshTokens, sendRecommendationFeedback, subscribeAuthExpired } from "./shared/api.ts";
 import { clearLocalData } from "./shared/clearLocalData.ts";
 import { trackFromRead } from "./shared/music/convert.ts";
 import type { FeedbackAction } from "./shared/music/types.ts";
@@ -220,6 +220,81 @@ function App() {
         navigate({ ...route, page: route.page === "library" ? "library" : "search", collection });
     }
 
+    const trackRadioBusyRef = useRef(false);
+    const trackRadioPrefetchRef = useRef(false);
+
+    async function startTrackRadio(track: Track) {
+        if (trackRadioBusyRef.current || !track.service || !track.serviceId) {
+            return;
+        }
+        const activeServices: ServiceId[] = searchServices.length > 0
+            ? searchServices
+            : services.filter((s) => s.online).map((s) => s.id);
+        trackRadioBusyRef.current = true;
+        try {
+            const res = await fetchTrackRadio({
+                service: track.service,
+                serviceId: track.serviceId,
+                title: track.title,
+                artist: track.artist,
+                services: activeServices,
+                limit: 20,
+            });
+            const initialTracks = res.tracks.map(trackFromRead);
+            if (initialTracks.length === 0) {
+                showToast("Не удалось подобрать похожие треки");
+                return;
+            }
+            const stream = createWaveStream(
+                initialTracks,
+                `track-radio:${track.service}:${track.serviceId}:${Date.now()}`,
+                [track],
+                {
+                    onLowBuffer: (seenKeys) => {
+                        if (trackRadioPrefetchRef.current || !track.service || !track.serviceId) {
+                            return;
+                        }
+                        trackRadioPrefetchRef.current = true;
+                        fetchTrackRadio({
+                            service: track.service,
+                            serviceId: track.serviceId,
+                            title: track.title,
+                            artist: track.artist,
+                            services: activeServices,
+                            exclude: seenKeys.slice(-40),
+                            limit: 15,
+                        })
+                            .then((nextRes) => {
+                                const nextTracks = nextRes.tracks.map(trackFromRead);
+                                if (nextTracks.length > 0) {
+                                    stream.appendTracks(nextTracks);
+                                }
+                            })
+                            .catch(() => {})
+                            .finally(() => {
+                                trackRadioPrefetchRef.current = false;
+                            });
+                    },
+                },
+            );
+            const first = stream.take(Math.min(5, initialTracks.length));
+            if (first.length === 0) {
+                showToast("Не удалось подобрать похожие треки");
+                return;
+            }
+            if (player.currentTrack?.id === track.id) {
+                player.playTrack(first[0], first, stream.canRepeat ? stream.take : undefined);
+            } else {
+                player.playTrack(track, [track, ...first], stream.canRepeat ? stream.take : undefined);
+            }
+            showToast(`Радио по треку «${track.title}»`);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : "Не удалось запустить радио по треку");
+        } finally {
+            trackRadioBusyRef.current = false;
+        }
+    }
+
     function openArtist(artist: ArtistRef) {
         navigate({ page: "artist", playlistId: null, query: "", searchFilter: "all", collection: null, artist });
     }
@@ -409,6 +484,7 @@ function App() {
               onOpenSources: () => openOverlay("sources"),
               onPlayTrack: player.playTrack,
               onOpenArtist: openArtist,
+              onStartTrackRadio: startTrackRadio,
           }}
       >
       <div className={["app", player.isPlaying ? "is-playing" : "", isMobile ? "is-mobile" : "", isMobile && isPlayerExpanded ? "player-expanded" : ""].filter(Boolean).join(" ")}>

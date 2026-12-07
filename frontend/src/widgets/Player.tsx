@@ -6,6 +6,7 @@ import MarqueeText from "../entities/MarqueeText.tsx";
 import { fallbackCover } from "../shared/coverTemplates.ts";
 import { formatTime } from "../shared/format.ts";
 import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
+import { useAppContext } from "../shared/AppContext.tsx";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import { showToast } from "../shared/toast.ts";
 import { getTrim, MIN_TRIM_LENGTH, saveTrim, subscribeTrims } from "../shared/player/trims.ts";
@@ -23,6 +24,7 @@ import PauseIcon from "../shared/icons/pause.svg?react";
 import NextIcon from "../shared/icons/next.svg?react";
 import RepeatIcon from "../shared/icons/repeat.svg?react";
 import QueueIcon from "../shared/icons/queue.svg?react";
+import RadioIcon from "../shared/icons/radio.svg?react";
 import VolumeIcon from "../shared/icons/volume.svg?react";
 import VolumeOffIcon from "../shared/icons/volume-off.svg?react";
 import EditorIcon from "../shared/icons/editor.svg?react";
@@ -47,6 +49,7 @@ function rangeStyle(value: number, max: number): CSSProperties {
 }
 
 function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile = false, isExpanded = false, isOpening = false, isClosing = false, onExpand, onCollapse }: PlayerProps) {
+    const { onStartTrackRadio } = useAppContext();
     const isLiked = useIsTrackLiked(track);
     const [dragTime, setDragTime] = useState<number | null>(null);
     const volumeBeforeMute = useRef(0.7);
@@ -476,6 +479,12 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                         <PlusIcon width={20} height={20}/>
                         В плейлист
                     </button>
+                    {track.service && track.serviceId && (
+                        <button onClick={() => onStartTrackRadio(track)}>
+                            <RadioIcon width={20} height={20}/>
+                            Радио
+                        </button>
+                    )}
                     <button className={isQueueOpen ? "active" : ""} aria-expanded={isQueueOpen} onClick={onToggleQueue}>
                         <QueueIcon width={20} height={20}/>
                         Очередь
@@ -527,6 +536,16 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
             </div>
 
             <div className="player-right">
+                {track.service && track.serviceId && (
+                    <button
+                        className="icon-button"
+                        title="Радио по треку"
+                        aria-label="Радио по треку"
+                        onClick={() => onStartTrackRadio(track)}
+                    >
+                        <RadioIcon/>
+                    </button>
+                )}
                 <button
                     className={"icon-button " + trimToggleClass}
                     title={!canTrim ? "Демо-трек нельзя обрезать" : trimDraft ? "Отменить редактирование" : "Обрезать трек"}

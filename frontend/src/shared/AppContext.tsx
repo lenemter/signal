@@ -20,6 +20,7 @@ export type AppContextValue = {
     onOpenSources: () => void
     onPlayTrack: (track: Track, queue: Track[], extend?: (count: number) => Track[]) => void
     onOpenArtist: (artist: ArtistRef) => void
+    onStartTrackRadio: (track: Track) => void
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

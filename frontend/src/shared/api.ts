@@ -416,6 +416,35 @@ export async function fetchArtistRadio(params: {
     return requestJson(`/api/music/artists/radio?${query.toString()}`);
 }
 
+export async function fetchTrackRadio(params: {
+    service: ServiceId
+    serviceId: string
+    title?: string
+    artist?: string
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        service: params.service,
+        service_id: params.serviceId,
+        limit: String(params.limit ?? 20),
+    });
+    if (params.title) {
+        query.set("title", params.title);
+    }
+    if (params.artist) {
+        query.set("artist", params.artist);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/tracks/radio?${query.toString()}`);
+}
+
 export async function fetchMyAlbums(): Promise<AlbumRead[]> {
     return requestJson("/api/music/me/albums");
 }

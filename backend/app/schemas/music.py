@@ -120,6 +120,9 @@ class ArtistRadioResponse(BaseModel):
     errors: list[ServiceErrorRead] = []
 
 
+TrackRadioResponse = ArtistRadioResponse
+
+
 class PlaylistRead(BaseModel):
     id: int
     service: str

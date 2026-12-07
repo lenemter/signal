@@ -9,6 +9,7 @@ import { getServiceName } from "../shared/music/services.ts";
 import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import PlusIcon from "../shared/icons/plus.svg?react";
+import RadioIcon from "../shared/icons/radio.svg?react";
 import CloseIcon from "../shared/icons/close.svg?react";
 import EditorIcon from "../shared/icons/editor.svg?react";
 import HeartIcon from "../shared/icons/heart.svg?react";
@@ -27,7 +28,7 @@ type TrackRowProps = {
 }
 
 function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, removeTitle = "Убрать из плейлиста", onUnavailableClick }: TrackRowProps) {
-    const { onOpenArtist } = useAppContext();
+    const { onOpenArtist, onStartTrackRadio } = useAppContext();
     const isLiked = useIsTrackLiked(track);
 
     const artistNames = track.artists && track.artists.length > 1
@@ -102,6 +103,19 @@ function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, remove
             </span>
 
             <span className="mono track-time">{formatTime(playedDuration(track, track.duration))}</span>
+
+            {!track.unavailable && track.service && track.serviceId && (
+                <button
+                    className="icon-button"
+                    title="Радио по треку"
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        onStartTrackRadio(track);
+                    }}
+                >
+                    <RadioIcon width={18} height={18}/>
+                </button>
+            )}
 
             <button
                 className="icon-button"

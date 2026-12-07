@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Annotated, Any
@@ -1289,22 +1290,15 @@ async def _build_artist_profile_response(
     )
 
 
-@router.get("/artists/radio", response_model=ArtistRadioResponse)
-async def get_artist_radio(
-    db: Annotated[AsyncSession, Depends(get_db)],
-    name: str = Query(..., min_length=1, description="Artist name"),
-    source: Annotated[list[str] | None, Query(description="Known artist service:service_id pairs")] = None,
-    seed_track: Annotated[list[str] | None, Query(description="Optional seed service:track_id pairs")] = None,
-    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
-    exclude: Annotated[list[str] | None, Query(description="Track keys service:service_id to exclude")] = None,
-    limit: int = Query(20, ge=1, le=50),
-    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
-) -> ArtistRadioResponse:
-    """Build an endless artist-radio track batch across enabled services."""
-    from services.music.dto import Service as MusicService
-
-    target_services: list[MusicService] = list(services) if services else [MusicService.YANDEX, MusicService.YOUTUBE]
-    user_adapters: dict[MusicService, BaseMusicAdapter] = {}
+async def _resolve_radio_context(
+    db: AsyncSession,
+    current_user: User | None,
+    services: Sequence[Service] | None,
+) -> tuple[list[Service], dict[Service, BaseMusicAdapter]]:
+    target_services: list[Service] = (
+        list(services) if services else [Service.YANDEX, Service.YOUTUBE]
+    )
+    user_adapters: dict[Service, BaseMusicAdapter] = {}
 
     if current_user and current_user.id:
         stmt = select(UserServiceAccount).where(UserServiceAccount.user_id == current_user.id)
@@ -1321,6 +1315,52 @@ async def get_artist_radio(
                     user_adapters[s_enum] = adapter
         if not services and user_accounts:
             target_services = [acc.service for acc in user_accounts.values() if acc.is_active]
+    return target_services, user_adapters
+
+
+async def _build_radio_response(
+    db: AsyncSession,
+    current_user: User | None,
+    tracks: Sequence[TrackDTO],
+    errors: Sequence[ServiceErrorDTO],
+) -> ArtistRadioResponse:
+    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    tracks_out: list[TrackRead] = []
+    for t in tracks:
+        t_dict = t.to_frontend_dict()
+        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
+            t_dict["liked"] = True
+        tracks_out.append(TrackRead(**t_dict))
+
+    return ArtistRadioResponse(
+        tracks=tracks_out,
+        errors=[
+            ServiceErrorRead(
+                service=e.service.value,
+                kind=e.kind.value,
+                message=e.message,
+                status_code=e.status_code,
+            )
+            for e in errors
+        ],
+    )
+
+
+@router.get("/artists/radio", response_model=ArtistRadioResponse)
+async def get_artist_radio(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    name: str = Query(..., min_length=1, description="Artist name"),
+    source: Annotated[list[str] | None, Query(description="Known artist service:service_id pairs")] = None,
+    seed_track: Annotated[list[str] | None, Query(description="Optional seed service:track_id pairs")] = None,
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    exclude: Annotated[list[str] | None, Query(description="Track keys service:service_id to exclude")] = None,
+    limit: int = Query(20, ge=1, le=50),
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistRadioResponse:
+    """Build an endless artist-radio track batch across enabled services."""
+    from services.music.dto import Service as MusicService
+
+    target_services, user_adapters = await _resolve_radio_context(db, current_user, services)
 
     def _parse_pairs(raw_items: list[str] | None) -> dict[MusicService, str]:
         parsed: dict[MusicService, str] = {}
@@ -1343,27 +1383,34 @@ async def get_artist_radio(
         exclude=set(exclude or ()),
         limit=limit,
     )
+    return await _build_radio_response(db, current_user, tracks, errors)
 
-    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
-    tracks_out: list[TrackRead] = []
-    for t in tracks:
-        t_dict = t.to_frontend_dict()
-        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
-            t_dict["liked"] = True
-        tracks_out.append(TrackRead(**t_dict))
 
-    return ArtistRadioResponse(
-        tracks=tracks_out,
-        errors=[
-            ServiceErrorRead(
-                service=e.service.value,
-                kind=e.kind.value,
-                message=e.message,
-                status_code=e.status_code,
-            )
-            for e in errors
-        ],
+@router.get("/tracks/radio", response_model=ArtistRadioResponse)
+async def get_track_radio(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    service: Annotated[ServiceName, Query(description="Seed track service")],
+    service_id: str = Query(..., min_length=1, description="Seed track ID in the service"),
+    title: str = Query("", description="Track title (used for cross-service matching)"),
+    artist: str = Query("", description="Track artist (used for cross-service matching)"),
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    exclude: Annotated[list[str] | None, Query(description="Track keys service:service_id to exclude")] = None,
+    limit: int = Query(20, ge=1, le=50),
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistRadioResponse:
+    """Build an endless track-radio batch seeded by a specific track."""
+    target_services, user_adapters = await _resolve_radio_context(db, current_user, services)
+    tracks, errors = await aggregator.get_track_radio_aggregated(
+        seed_service=service,
+        seed_service_id=service_id,
+        title=title,
+        artist=artist,
+        services=target_services,
+        adapters_by_service=user_adapters,
+        exclude=set(exclude or ()),
+        limit=limit,
     )
+    return await _build_radio_response(db, current_user, tracks, errors)
 
 
 @router.get("/artists/lookup/profile", response_model=ArtistProfileRead)
