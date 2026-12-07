@@ -860,5 +860,32 @@ def test_user_service_albums_sync_beyond_100(client: TestClient):
         assert mock_get_albums.call_args.kwargs["limit"] == 1000
 
 
+def test_user_playlists_db_cache_ttl(client: TestClient):
+    from services.music.dto import PlaylistDTO, Service
+
+    headers = get_auth_headers(client, "plcache@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Cache User"
+    mock_ym_client.me.account.login = "cache_user"
+    mock_ym_client.me.account.uid = 992
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        assert client.post("/api/services/yandex/connect", json={"token": "cache_tok"}, headers=headers).status_code == 200
+
+    pls = [PlaylistDTO(service=Service.YANDEX, service_id="p_cached", title="Cached PL")]
+    with patch("app.api.music.aggregator.get_user_playlists", new_callable=AsyncMock, return_value=pls) as mock_get:
+        r1 = client.get("/api/music/me/playlists", headers=headers)
+        assert r1.status_code == 200
+        assert len(r1.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+        # Second call within TTL uses DB cache without hitting external service
+        r2 = client.get("/api/music/me/playlists", headers=headers)
+        assert r2.status_code == 200
+        assert len(r2.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+
 
 

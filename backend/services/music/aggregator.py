@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, ClassVar, Protocol, TypeVar
 
 from app.config import settings
@@ -180,6 +180,7 @@ class MusicAggregator:
         self,
         accounts: Sequence[ServiceCredentials],
         limit: int = 50,
+        adapters: Mapping[Service, BaseMusicAdapter | None] | None = None,
     ) -> tuple[list[PlaylistDTO], list[ServiceErrorDTO]]:
         """Fetch playlists concurrently across all given user service accounts."""
         async def _fetch(acc: ServiceCredentials) -> tuple[list[PlaylistDTO], ServiceErrorDTO | None]:
@@ -189,6 +190,7 @@ class MusicAggregator:
                 extra_data=acc.extra_data,
                 account_id=acc.account_id,
                 limit=limit,
+                adapter=adapters.get(acc.service) if adapters else None,
             )
             return items, None
 
@@ -245,8 +247,9 @@ class MusicAggregator:
         extra_data: str | None = None,
         account_id: str | None = None,
         limit: int = 50,
+        adapter: BaseMusicAdapter | None = None,
     ) -> list[PlaylistDTO]:
-        adapter = self.create_user_adapter(service, token=token, extra_data=extra_data)
+        adapter = adapter or self.create_user_adapter(service, token=token, extra_data=extra_data)
         if not adapter:
             return []
         return await asyncio.to_thread(adapter.get_user_playlists, account_id=account_id, limit=limit)

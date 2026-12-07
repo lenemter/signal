@@ -10,8 +10,9 @@ from typing import Annotated, Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse, StreamingResponse
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.deps import get_current_active_user, get_optional_current_user
@@ -34,6 +35,8 @@ from app.models.playlist import (
     HiddenServicePlaylist,
     UserSavedAlbum,
     UserServiceAlbumSync,
+    UserServicePlaylist,
+    UserServicePlaylistSync,
 )
 from app.models.service_account import UserServiceAccount
 from app.models.user import User
@@ -65,6 +68,7 @@ from services.music.dto import (
     PlaylistDTO,
     SearchType,
     Service,
+    ServiceErrorDTO,
     TrackDTO,
     stable_numeric_id,
 )
@@ -80,10 +84,6 @@ _MAX_SYNC_ALBUMS = 1000
 _LIKED_FAVORITES_CACHE: dict[
     tuple[int, str, tuple[tuple[str, str | None, str | None], ...]],
     tuple[float, int, list[TrackDTO]],
-] = {}
-_USER_PLAYLISTS_CACHE: dict[
-    tuple[int, str, tuple[tuple[str, str | None, str | None], ...]],
-    tuple[float, list[PlaylistDTO]],
 ] = {}
 
 
@@ -243,6 +243,139 @@ async def search_music(
     )
 
 
+def _service_playlist_to_read(
+    row: UserServicePlaylist,
+    hidden_keys: set[tuple[str, str]],
+) -> PlaylistRead:
+    key = f"{row.service.value}:{row.service_id}"
+    return PlaylistRead(
+        id=stable_numeric_id(key),
+        service=row.service.value,
+        service_id=row.service_id,
+        name=row.title,
+        title=row.title,
+        cover=row.cover or "",
+        artwork_url=row.cover,
+        description=row.description,
+        owner_name=row.owner_name,
+        tracks_count=row.tracks_count,
+        external_url=row.external_url,
+        hidden=(row.service.value, row.service_id) in hidden_keys,
+        tracks=None,
+    )
+
+
+async def _sync_user_service_playlists(
+    db: AsyncSession,
+    user_id: int,
+    accounts: list[SimpleNamespace],
+) -> list[ServiceErrorDTO]:
+    """Sync user's external service playlists into local DB with TTL and persist refreshed OAuth tokens."""
+    if not accounts:
+        return []
+
+    sync_stmt = select(UserServicePlaylistSync).where(
+        UserServicePlaylistSync.user_id == user_id,
+    )
+    sync_rows = {row.service: row for row in (await db.exec(sync_stmt)).all()}
+    now_dt = datetime.now(UTC)
+
+    accounts_to_sync: list[SimpleNamespace] = []
+    for acc in accounts:
+        sync_row = sync_rows.get(acc.service)
+        is_fresh = False
+        if sync_row is not None:
+            synced_at = sync_row.synced_at
+            if synced_at.tzinfo is None:
+                synced_at = synced_at.replace(tzinfo=UTC)
+            is_fresh = (now_dt - synced_at).total_seconds() < _LIBRARY_CACHE_TTL
+        if not is_fresh:
+            accounts_to_sync.append(acc)
+
+    if not accounts_to_sync:
+        return []
+
+    adapters_by_service: dict[Service, BaseMusicAdapter | None] = {
+        acc.service: aggregator.create_user_adapter(
+            acc.service,
+            token=acc.token,
+            extra_data=acc.extra_data,
+        )
+        for acc in accounts_to_sync
+    }
+    pls, errors = await aggregator.get_all_user_playlists(
+        accounts_to_sync,
+        adapters=adapters_by_service,
+    )
+
+    for acc in accounts_to_sync:
+        adapter = adapters_by_service.get(acc.service)
+        if adapter is not None:
+            await persist_refreshed_adapter(db, user_id, acc.service, adapter)
+
+    failed_services = {err.service for err in errors}
+    pls_by_service: dict[Service, list[PlaylistDTO]] = {
+        acc.service: [] for acc in accounts_to_sync if acc.service not in failed_services
+    }
+    for p in pls:
+        if p.service in pls_by_service:
+            pls_by_service[p.service].append(p)
+
+    for srv, srv_pls in pls_by_service.items():
+        await db.exec(
+            delete(UserServicePlaylist).where(
+                col(UserServicePlaylist.user_id) == user_id,
+                col(UserServicePlaylist.service) == srv,
+            )
+        )
+        seen_sids: set[str] = set()
+        for pos, p in enumerate(srv_pls):
+            if p.service_id in seen_sids:
+                continue
+            seen_sids.add(p.service_id)
+            cover_val = str(p.artwork_url)[:1000] if p.artwork_url else None
+            ext_url = str(p.external_url)[:1000] if p.external_url else None
+            db.add(
+                UserServicePlaylist(
+                    user_id=user_id,
+                    service=srv,
+                    service_id=p.service_id[:255],
+                    title=p.title[:255],
+                    cover=cover_val,
+                    description=p.description[:1000] if p.description else None,
+                    owner_name=p.owner_name[:255] if p.owner_name else None,
+                    tracks_count=p.tracks_count,
+                    external_url=ext_url,
+                    position=pos,
+                )
+            )
+
+        sync_row = sync_rows.get(srv)
+        if sync_row is None:
+            db.add(
+                UserServicePlaylistSync(
+                    user_id=user_id,
+                    service=srv,
+                    synced_at=now_dt,
+                )
+            )
+        else:
+            sync_row.synced_at = now_dt
+            db.add(sync_row)
+
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            logger.warning(
+                "Concurrent playlist sync conflict for user=%s service=%s",
+                user_id,
+                srv.value,
+            )
+
+    return errors
+
+
 @router.get("/me/playlists", response_model=MyPlaylistsResponse)
 async def get_my_playlists(
     current_user: Annotated[User, Depends(get_current_active_user)],
@@ -257,31 +390,25 @@ async def get_my_playlists(
     accounts = [decrypt_service_account(acc) for acc in res.all()]
 
     assert current_user.id is not None
-    cache_key = (
-        current_user.id,
-        current_user.email,
-        tuple((a.service.value, a.account_id, a.token) for a in accounts),
-    )
-    now = time.monotonic()
-    cached_pls = _USER_PLAYLISTS_CACHE.get(cache_key) if accounts else None
-    if cached_pls and (now - cached_pls[0]) < _LIBRARY_CACHE_TTL:
-        errors: list[Any] = []
-        pls = cached_pls[1]
-    else:
-        pls, errors = await aggregator.get_all_user_playlists(accounts)
-        if accounts and not errors:
-            if len(_USER_PLAYLISTS_CACHE) > 200:
-                _USER_PLAYLISTS_CACHE.clear()
-            _USER_PLAYLISTS_CACHE[cache_key] = (now, pls)
+    errors = await _sync_user_service_playlists(db, current_user.id, accounts)
+    active_services = [acc.service for acc in accounts]
     hidden_keys = await _get_hidden_playlist_keys(db, current_user.id)
+
+    if not active_services:
+        return MyPlaylistsResponse(items=[], errors=[])
+
+    cached_stmt = (
+        select(UserServicePlaylist)
+        .where(
+            UserServicePlaylist.user_id == current_user.id,
+            col(UserServicePlaylist.service).in_(active_services),
+        )
+        .order_by(UserServicePlaylist.position.asc(), UserServicePlaylist.id.asc())  # type: ignore[attr-defined,union-attr]
+    )
+    cached_rows = list((await db.exec(cached_stmt)).all())
+
     return MyPlaylistsResponse(
-        items=[
-            PlaylistRead(
-                **p.to_frontend_dict(),
-                hidden=(p.service.value, p.service_id) in hidden_keys,
-            )
-            for p in pls
-        ],
+        items=[_service_playlist_to_read(row, hidden_keys) for row in cached_rows],
         errors=[
             ServiceErrorRead(
                 service=err.service.value,

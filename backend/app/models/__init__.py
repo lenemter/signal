@@ -6,6 +6,8 @@ from app.models.playlist import (
     UserPlaylistTrack,
     UserSavedAlbum,
     UserServiceAlbumSync,
+    UserServicePlaylist,
+    UserServicePlaylistSync,
 )
 from app.models.recommendation import UserTrackSignal, UserWaveCache
 from app.models.service_account import UserServiceAccount
@@ -26,6 +28,8 @@ __all__ = [
     "UserServiceAlbumSync",
     "UserServiceFavorite",
     "UserServiceFavoriteSync",
+    "UserServicePlaylist",
+    "UserServicePlaylistSync",
     "UserTrackSignal",
     "UserTrackTrim",
     "UserUpload",
