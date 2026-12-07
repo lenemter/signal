@@ -388,3 +388,43 @@ def test_resolve_audio_url_falls_back_to_info_url():
 def test_resolve_audio_url_no_info():
     with patch("yt_dlp.YoutubeDL", _mock_ydl(None)):
         assert _resolve_audio_url(VIDEO_ID, None) is None
+
+
+def test_search_albums(adapter, yt):
+    yt.search.return_value = [
+        {
+            "browseId": "MPREb_123",
+            "title": "Greatest Hits",
+            "artists": [{"name": "Artist", "id": CHANNEL_ID}],
+            "year": "2022",
+            "thumbnails": make_item()["thumbnails"],
+        }
+    ]
+    res = adapter.search("greatest", types=frozenset({SearchType.ALBUM}), limit=5)
+    assert len(res.albums) == 1
+    alb = res.albums[0]
+    assert alb.service_id == "MPREb_123"
+    assert alb.title == "Greatest Hits"
+    assert alb.artist == "Artist"
+    assert alb.year == 2022
+    assert alb.subtitle == "Artist · 2022"
+    yt.search.assert_called_once_with("greatest", filter="albums", limit=5, ignore_spelling=True)
+
+
+def test_get_album(adapter, yt):
+    yt.get_album.return_value = {
+        "title": "Greatest Hits",
+        "artists": [{"name": "Artist", "id": CHANNEL_ID}],
+        "year": "2022",
+        "trackCount": 1,
+        "thumbnails": make_item()["thumbnails"],
+        "tracks": [{"videoId": VIDEO_ID, "title": "Song 1", "artists": [{"name": "Artist"}]}],
+    }
+    alb = adapter.get_album("MPREb_123")
+    assert alb is not None
+    assert alb.service_id == "MPREb_123"
+    assert alb.tracks is not None
+    assert len(alb.tracks) == 1
+    assert alb.tracks[0].artwork_url == "https://img/big"
+    yt.get_album.assert_called_once_with("MPREb_123")
+

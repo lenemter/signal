@@ -992,7 +992,8 @@ async def get_album(
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> AlbumRead:
     """Retrieve album details and tracklist by service and album ID."""
-    alb_dto = await aggregator.get_album(service, service_id)
+    user_adapter = await get_user_adapter(db, current_user, service)
+    alb_dto = await aggregator.get_album(service, service_id, adapter=user_adapter)
     if not alb_dto:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

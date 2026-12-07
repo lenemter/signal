@@ -5,6 +5,7 @@ import type { ServiceId } from "./music/types.ts";
 export type AppContextValue = {
     user: User
     services: Service[]
+    servicesReady: boolean
     searchServices: ServiceId[]
     files: UserFile[]
     currentTrack: Track

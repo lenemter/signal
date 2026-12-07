@@ -34,6 +34,7 @@ export type LibraryPlaylist = LibraryPlaylistBase & (
     | { kind: "liked" }
     | { kind: "user"; playlistId: string }
     | { kind: "service"; service: ServiceId; serviceId: string }
+    | { kind: "album"; service: ServiceId; serviceId: string }
 )
 
 function resolveTracks(tracks: Track[], files: UserFile[], offline: string[], likedKeys: Set<string>) {

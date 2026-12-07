@@ -1,5 +1,6 @@
 import type { Service, User } from "./types.ts";
 import type {
+    AlbumRead,
     DeviceCode,
     MusicSearchResponse,
     MyFavoritesResponse,
@@ -341,6 +342,10 @@ export async function fetchMyPlaylists(): Promise<MyPlaylistsResponse> {
 
 export async function fetchServicePlaylist(service: string, serviceId: string): Promise<PlaylistRead> {
     return requestJson(`/api/music/playlists/${service}/${encodeURIComponent(serviceId)}`);
+}
+
+export async function fetchServiceAlbum(service: string, serviceId: string): Promise<AlbumRead> {
+    return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}`);
 }
 
 export async function hideServicePlaylist(service: string, serviceId: string): Promise<void> {

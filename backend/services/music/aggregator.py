@@ -449,8 +449,13 @@ class MusicAggregator:
             return None
         return await asyncio.to_thread(adapter.get_track, service_id)
 
-    async def get_album(self, service: Service, service_id: str) -> AlbumDTO | None:
-        adapter = self.get_adapter(service)
+    async def get_album(
+        self,
+        service: Service,
+        service_id: str,
+        adapter: BaseMusicAdapter | None = None,
+    ) -> AlbumDTO | None:
+        adapter = adapter or self.get_adapter(service)
         if not adapter:
             return None
         return await asyncio.to_thread(adapter.get_album, service_id)

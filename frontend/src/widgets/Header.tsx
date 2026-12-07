@@ -124,7 +124,7 @@ function Header({ user, services, onLogout, onSearch, searchQuery = "" }: Header
                 <SearchIcon/>
                 <input
                     type="search"
-                    placeholder={isMobile ? "Трек или исполнитель" : "Трек, альбом или исполнитель — ищем во всех сервисах"}
+                    placeholder={isMobile ? "Трек, альбом или плейлист" : "Трек, альбом, плейлист или исполнитель"}
                     aria-label="Поиск по всем сервисам"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}

@@ -6,6 +6,7 @@ import OwnMusic from "../widgets/OwnMusic.tsx";
 import SearchResults from "../widgets/SearchResults.tsx";
 import type { Track } from "../shared/types.ts";
 import type { DailyWave, LibraryPlaylist } from "../shared/usePlaylists.ts";
+import type { SearchCollectionRef } from "../shared/route.ts";
 import { trackFromFile } from "../shared/music/convert.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
 
@@ -14,13 +15,15 @@ type MainPageProps = {
     recentTracks: Track[]
     continuePlaylists: LibraryPlaylist[]
     searchQuery: string
+    searchCollection?: SearchCollectionRef | null
+    onOpenSearchCollection?: (collection: SearchCollectionRef | null) => void
     onOpenPlaylist: (id: string) => void
     onPlayWave: (seed: string) => void
     onRemoveRecent?: (track: Track) => void
     onOpenLibrary: () => void
 }
 
-function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, onOpenPlaylist, onPlayWave, onRemoveRecent, onOpenLibrary }: MainPageProps) {
+function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, searchCollection = null, onOpenSearchCollection, onOpenPlaylist, onPlayWave, onRemoveRecent, onOpenLibrary }: MainPageProps) {
     const {
         user,
         services,
@@ -46,6 +49,8 @@ function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, onOpenPl
                 <SearchResults
                     key={searchQuery + "|" + enabledKey}
                     query={searchQuery}
+                    selectedCollectionRef={searchCollection}
+                    onSelectCollection={(col) => onOpenSearchCollection?.(col)}
                     currentTrack={currentTrack}
                     services={services}
                     searchServices={searchServices}

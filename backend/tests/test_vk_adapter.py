@@ -369,3 +369,21 @@ def test_save_mp3_no_url(adapter, vk, tmp_path):
 def test_save_mp3_track_not_found(adapter, vk, tmp_path):
     vk.get_songs_by_id.return_value = []
     assert adapter.save_mp3("222_111", tmp_path) is None
+
+
+def test_search_albums(adapter, vk):
+    vk.search_albums_by_text.return_value = [make_playlist(title="VK Album")]
+    result = adapter.search("album", types=frozenset({SearchType.ALBUM}), limit=5)
+    assert len(result.albums) == 1
+    assert result.albums[0].title == "VK Album"
+    vk.search_albums_by_text.assert_called_once_with("album", count=5, offset=0)
+
+
+def test_get_album(adapter, vk):
+    vk.get_playlists_by_userid.return_value = [make_playlist(title="VK Album", count=1)]
+    vk.get_songs_by_playlist_id.return_value = [make_song()]
+    alb = adapter.get_album("1_2")
+    assert alb is not None
+    assert alb.title == "VK Album"
+    assert alb.tracks is not None
+    assert len(alb.tracks) == 1

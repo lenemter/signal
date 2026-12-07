@@ -33,7 +33,13 @@ export type AlbumRead = {
     service_id: string
     title: string
     subtitle: string
+    artist?: string | null
+    year?: number | null
     cover: string
+    artwork_url?: string | null
+    external_url?: string | null
+    tracks_count?: number | null
+    tracks?: TrackRead[] | null
 }
 
 export type ArtistRead = {
@@ -50,9 +56,13 @@ export type PlaylistSearchResult = {
     service: ServiceId
     service_id: string
     name: string
+    title?: string
     cover: string
+    artwork_url?: string | null
     description: string | null
-    tracks_count: number
+    owner_name?: string | null
+    tracks_count: number | null
+    external_url?: string | null
 }
 
 export type PlaylistRead = {
