@@ -408,6 +408,15 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         }
     }
 
+    function reset(initialQueue: Track[]) {
+        stop();
+        extendRef.current = null;
+        setQueue(initialQueue);
+        setIndex(0);
+        setError("");
+        setExternalUrl(undefined);
+    }
+
     useEffect(() => {
         endedRef.current = handleEnded;
 
@@ -482,6 +491,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         toggleShuffle,
         cycleRepeat,
         stop,
+        reset,
     };
 }
 

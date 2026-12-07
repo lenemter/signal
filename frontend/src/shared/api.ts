@@ -198,10 +198,26 @@ export async function register(email: string, name: string, password: string) {
 }
 
 let currentRefresh: Promise<boolean> | null = null;
+const authExpiredListeners = new Set<() => void>();
+
+export function subscribeAuthExpired(listener: () => void) {
+    authExpiredListeners.add(listener);
+    return () => {
+        authExpiredListeners.delete(listener);
+    };
+}
+
+function notifyAuthExpired() {
+    logout();
+    authExpiredListeners.forEach((listener) => listener());
+}
 
 async function requestNewTokens() {
     const tokens = loadTokens();
     if (tokens === null) {
+        if (loadUser() !== null) {
+            notifyAuthExpired();
+        }
         return false;
     }
 
@@ -215,6 +231,7 @@ async function requestNewTokens() {
         return true;
     } catch (error) {
         if (error instanceof ApiError && (error.status === 400 || error.status === 401 || error.status === 422)) {
+            notifyAuthExpired();
             return false;
         }
         return true;

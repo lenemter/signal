@@ -82,6 +82,19 @@ export function rememberSkip(key: string) {
     }
 }
 
+export function clearSkipConfirmStorage() {
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+            const key = localStorage.key(i);
+            if (key && key.startsWith(REMEMBER_PREFIX)) {
+                localStorage.removeItem(key);
+            }
+        }
+    } catch {
+        return;
+    }
+}
+
 export function confirmAction(options: ConfirmOptions): Promise<boolean> {
     if (options.rememberKey && isSkipped(options.rememberKey)) {
         return Promise.resolve(true);

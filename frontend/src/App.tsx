@@ -11,7 +11,8 @@ import { loadSession, saveSession } from "./shared/player/session.ts";
 import { createWaveStream } from "./shared/waveStream.ts";
 import type { Service, Track, User, UserFile } from "./shared/types.ts";
 import type { ServiceId } from "./shared/music/types.ts";
-import { fetchMe, fetchNextWaveTracks, fetchServices, loadUser, logout, refreshTokens, sendRecommendationFeedback } from "./shared/api.ts";
+import { fetchMe, fetchNextWaveTracks, fetchServices, loadUser, refreshTokens, sendRecommendationFeedback, subscribeAuthExpired } from "./shared/api.ts";
+import { clearLocalData } from "./shared/clearLocalData.ts";
 import { trackFromRead } from "./shared/music/convert.ts";
 import type { FeedbackAction } from "./shared/music/types.ts";
 import { defaultServices } from "./shared/music/services.ts";
@@ -97,8 +98,10 @@ function App() {
     const activeWaveSeed = player.isEndless ? waveSeed : isWaveResumed ? undefined : waveSeed;
 
     useEffect(() => {
-        saveSession(player.queue, player.index, activeWaveSeed);
-    }, [player.queue, player.index, activeWaveSeed]);
+        if (user) {
+            saveSession(player.queue, player.index, activeWaveSeed);
+        }
+    }, [user, player.queue, player.index, activeWaveSeed]);
 
     useEffect(() => {
         if (!user) {
@@ -287,6 +290,31 @@ function App() {
         }
     }
 
+    function clearAccountState() {
+        player.reset(demoTracks);
+        clearLocalData();
+        closeDialogs();
+        setUser(null);
+        setServices(defaultServices);
+        setServicesReady(false);
+        setFiles([]);
+        setDisabledSearchServices([]);
+        setWaveSeed(undefined);
+        setIsWaveResumed(true);
+        navigate(homeRoute, true);
+    }
+
+    const clearAccountStateRef = useRef(clearAccountState);
+    useEffect(() => {
+        clearAccountStateRef.current = clearAccountState;
+    });
+
+    useEffect(() => {
+        return subscribeAuthExpired(() => {
+            clearAccountStateRef.current();
+        });
+    }, []);
+
     useEffect(() => {
         if (loadUser() === null) {
             return;
@@ -294,8 +322,7 @@ function App() {
 
         refreshTokens().then((isValid) => {
             if (!isValid) {
-                logout();
-                setUser(null);
+                clearAccountStateRef.current();
                 return;
             }
             fetchMe().then((me) => {
@@ -317,19 +344,14 @@ function App() {
     async function handleLogout() {
         const isConfirmed = await confirmAction({
             title: "Выйти из аккаунта?",
-            text: "Плейлисты, лайки и загрузки останутся в этом браузере. Подключённые сервисы отключать не нужно.",
+            text: "Локальные данные сессии в этом браузере будут очищены. Данные в аккаунте и подключённые сервисы сохранятся.",
             confirmText: "Выйти",
             icon: "logout",
         });
         if (!isConfirmed) {
             return;
         }
-        player.stop();
-        logout();
-        setUser(null);
-        setServices(defaultServices);
-        setFiles([]);
-        navigate(homeRoute, true);
+        clearAccountState();
     }
 
     const searchServices = useMemo(

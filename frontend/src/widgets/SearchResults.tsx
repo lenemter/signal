@@ -10,8 +10,9 @@ import { trackCount } from "../shared/format.ts";
 import { trackFromFile, trackFromRead } from "../shared/music/convert.ts";
 import { getServiceName } from "../shared/music/services.ts";
 import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from "../shared/savedAlbums.ts";
+import { getFreshSearchCache, getSearchCacheKey, inFlightSearchRequests, setSearchCache } from "../shared/searchCache.ts";
 import { showToast } from "../shared/toast.ts";
-import type { AlbumRead, MusicSearchResponse, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
+import type { AlbumRead, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import type { Service, Track, UserFile } from "../shared/types.ts";
@@ -32,21 +33,6 @@ type SearchResultsProps = {
     onOpenSources: () => void
 }
 
-type CachedSearch = {
-    tracks: Track[]
-    albums: AlbumRead[]
-    playlists: PlaylistSearchResult[]
-    errors: ServiceError[]
-    offsets: Record<SearchFilter, number>
-    hasMore: Record<SearchFilter, boolean>
-    timestamp: number
-}
-
-const CACHE_TTL_MS = 5 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 30;
-const searchCache = new Map<string, CachedSearch>();
-const inFlightRequests = new Map<string, Promise<MusicSearchResponse>>();
-
 const FILTER_OPTIONS: { id: SearchFilter; label: string; types: SearchType[] }[] = [
     { id: "all", label: "Всё", types: ["track", "album", "playlist"] },
     { id: "track", label: "Треки", types: ["track"] },
@@ -66,33 +52,6 @@ const SERVICE_CODES: Record<string, string> = {
 const PAGE_SIZE = 20;
 const PREVIEW_TRACKS_LIMIT = 8;
 const PREVIEW_CARDS_LIMIT = 12;
-
-function getCacheKey(query: string, hasConnected: boolean, searchServices: ServiceId[]) {
-    const svcPart = hasConnected ? [...searchServices].sort().join(",") : "default";
-    return `${query.trim().toLowerCase()}|${svcPart}`;
-}
-
-function getFreshCache(key: string): CachedSearch | null {
-    const entry = searchCache.get(key);
-    if (!entry) {
-        return null;
-    }
-    if (Date.now() - entry.timestamp > CACHE_TTL_MS) {
-        searchCache.delete(key);
-        return null;
-    }
-    return entry;
-}
-
-function setCache(key: string, entry: CachedSearch) {
-    if (searchCache.size >= MAX_CACHE_ENTRIES && !searchCache.has(key)) {
-        const oldestKey = searchCache.keys().next().value;
-        if (oldestKey !== undefined) {
-            searchCache.delete(oldestKey);
-        }
-    }
-    searchCache.set(key, entry);
-}
 
 function albumToLibraryPlaylist(album: AlbumRead): LibraryPlaylist {
     const subtitleParts = [album.subtitle || album.artist || "Альбом", getServiceName(album.service)];
@@ -136,8 +95,8 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
     const hasLinked = services.some((service) => service.linked);
     const hasConnected = services.some((service) => service.online);
     const noSearchServiceSelected = servicesReady && hasConnected && searchServices.length === 0;
-    const cacheKey = getCacheKey(query, hasConnected, searchServices);
-    const initialCached = !servicesReady || noSearchServiceSelected ? null : getFreshCache(cacheKey);
+    const cacheKey = getSearchCacheKey(query, hasConnected, searchServices);
+    const initialCached = !servicesReady || noSearchServiceSelected ? null : getFreshSearchCache(cacheKey);
 
     const [localFilter, setLocalFilter] = useState<SearchFilter>("all");
     const filter = filterProp ?? localFilter;
@@ -168,12 +127,12 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
     const tracks = useMemo(() => [...ownTracks, ...remoteTracks], [ownTracks, remoteTracks]);
 
     useEffect(() => {
-        if (!servicesReady || noSearchServiceSelected || getFreshCache(cacheKey) !== null) {
+        if (!servicesReady || noSearchServiceSelected || getFreshSearchCache(cacheKey) !== null) {
             return;
         }
         let isActual = true;
 
-        let request = inFlightRequests.get(cacheKey);
+        let request = inFlightSearchRequests.get(cacheKey);
         if (!request) {
             request = searchMusic({
                 query,
@@ -182,9 +141,9 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 limit: PAGE_SIZE,
                 offset: 0,
             }).finally(() => {
-                inFlightRequests.delete(cacheKey);
+                inFlightSearchRequests.delete(cacheKey);
             });
-            inFlightRequests.set(cacheKey, request);
+            inFlightSearchRequests.set(cacheKey, request);
         }
 
         request
@@ -204,7 +163,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                     playlist: more && nextPlaylists.length >= PAGE_SIZE,
                 };
 
-                setCache(cacheKey, {
+                setSearchCache(cacheKey, {
                     tracks: nextTracks,
                     albums: nextAlbums,
                     playlists: nextPlaylists,
@@ -272,7 +231,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             const nextOffsets = { ...offsets, [filter]: nextOffset };
             const nextHasMore = { ...hasMoreByFilter, [filter]: Boolean(result.has_more) };
 
-            setCache(cacheKey, {
+            setSearchCache(cacheKey, {
                 tracks: mergedTracks,
                 albums: mergedAlbums,
                 playlists: mergedPlaylists,
