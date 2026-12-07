@@ -818,5 +818,47 @@ def test_save_album_length_validation(client: TestClient):
     assert resp.status_code == 422
 
 
+def test_user_service_albums_sync_beyond_100(client: TestClient):
+    from services.music.dto import AlbumDTO, Service
+
+    headers = get_auth_headers(client, "manyalbums@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Many Albums"
+    mock_ym_client.me.account.login = "many_albums"
+    mock_ym_client.me.account.uid = 991
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        conn_resp = client.post(
+            "/api/services/yandex/connect",
+            json={"token": "many_tok"},
+            headers=headers,
+        )
+    assert conn_resp.status_code == 200
+
+    remote_albums = [
+        AlbumDTO(
+            service=Service.YANDEX,
+            service_id=f"alb_{i}",
+            title=f"Album {i}",
+            subtitle="Artist · 2024",
+            artist="Artist",
+            year=2024,
+            tracks_count=10,
+        )
+        for i in range(120)
+    ]
+
+    with patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums:
+        resp = client.get("/api/music/me/albums", headers=headers)
+        assert resp.status_code == 200
+        assert len(resp.json()) == 120
+        assert mock_get_albums.call_args.kwargs["limit"] == 1000
+
+
 
 

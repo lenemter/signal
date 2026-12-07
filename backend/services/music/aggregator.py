@@ -258,8 +258,9 @@ class MusicAggregator:
         extra_data: str | None = None,
         account_id: str | None = None,
         limit: int = 50,
+        adapter: BaseMusicAdapter | None = None,
     ) -> list[AlbumDTO]:
-        adapter = self.create_user_adapter(service, token=token, extra_data=extra_data)
+        adapter = adapter or self.create_user_adapter(service, token=token, extra_data=extra_data)
         if not adapter:
             return []
         return await asyncio.to_thread(adapter.get_user_albums, account_id=account_id, limit=limit)

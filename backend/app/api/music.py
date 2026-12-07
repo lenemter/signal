@@ -76,6 +76,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/music", tags=["music"])
 
 _LIBRARY_CACHE_TTL = 60.0
+_MAX_SYNC_ALBUMS = 1000
 _LIKED_FAVORITES_CACHE: dict[
     tuple[int, str, tuple[tuple[str, str | None, str | None], ...]],
     tuple[float, int, list[TrackDTO]],
@@ -1188,6 +1189,15 @@ async def _sync_user_service_albums(
     if not accounts_to_sync:
         return
 
+    adapters_by_service: dict[Service, BaseMusicAdapter | None] = {
+        acc.service: aggregator.create_user_adapter(
+            acc.service,
+            token=acc.token,
+            extra_data=acc.extra_data,
+        )
+        for acc in accounts_to_sync
+    }
+
     async def _fetch_albums(acc: SimpleNamespace) -> Any:
         return await asyncio.wait_for(
             aggregator.get_user_albums(
@@ -1195,7 +1205,8 @@ async def _sync_user_service_albums(
                 token=acc.token,
                 extra_data=acc.extra_data,
                 account_id=acc.account_id,
-                limit=100,
+                limit=_MAX_SYNC_ALBUMS,
+                adapter=adapters_by_service.get(acc.service),
             ),
             timeout=aggregator.REQUEST_TIMEOUT_SECONDS,
         )
@@ -1206,6 +1217,9 @@ async def _sync_user_service_albums(
     )
 
     for acc, result in zip(accounts_to_sync, fetched_results, strict=True):
+        adapter = adapters_by_service.get(acc.service)
+        if adapter is not None:
+            await persist_refreshed_adapter(db, user_id, acc.service, adapter)
         if isinstance(result, BaseException):
             logger.warning(
                 "%s albums sync failed, using local copy: %s", acc.service.value, result
@@ -1266,7 +1280,7 @@ async def _sync_user_service_albums(
                     )
                 )
 
-        if len(remote_albums) < 100:
+        if len(remote_albums) < _MAX_SYNC_ALBUMS:
             for row in existing_rows:
                 if row.from_service and row.service_id not in remote_sids:
                     await db.delete(row)
