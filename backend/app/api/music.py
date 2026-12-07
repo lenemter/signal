@@ -48,7 +48,11 @@ from app.schemas.common import (
 )
 from app.schemas.music import (
     AlbumRead,
+    ArtistAlbumRead,
+    ArtistAlbumSourceRead,
+    ArtistProfileRead,
     ArtistRead,
+    ArtistSourceRead,
     LikeRequest,
     LikeResponse,
     MusicSearchResponse,
@@ -1166,6 +1170,158 @@ async def get_album(
     )
     _paginate_and_mark_liked_tracks(a_dict, liked_keys, offset, limit)
     return AlbumRead(**a_dict)
+
+
+async def _build_artist_profile_response(
+    db: AsyncSession,
+    current_user: User | None,
+    services: ServiceListParam | None,
+    *,
+    primary_service: Service | None = None,
+    primary_service_id: str | None = None,
+    artist_name: str | None = None,
+) -> ArtistProfileRead:
+    target_services: list[Service] = list(services) if services else [Service.YANDEX, Service.YOUTUBE]
+    user_adapters: dict[Service, BaseMusicAdapter] = {}
+
+    if current_user and current_user.id:
+        stmt = select(UserServiceAccount).where(UserServiceAccount.user_id == current_user.id)
+        res = await db.exec(stmt)
+        user_accounts = {acc.service: acc for acc in res.all()}
+        for s_enum, acc in user_accounts.items():
+            if acc.is_active:
+                adapter = aggregator.create_user_adapter(
+                    s_enum,
+                    token=decrypt_secret(acc.token),
+                    extra_data=decrypt_secret(acc.extra_data),
+                )
+                if adapter:
+                    user_adapters[s_enum] = adapter
+        if not services and user_accounts:
+            target_services = [acc.service for acc in user_accounts.values() if acc.is_active]
+
+    local_adapter = await get_local_adapter(db, current_user)
+    if local_adapter:
+        user_adapters[Service.LOCAL] = local_adapter
+        if target_services and not services:
+            target_services.append(Service.LOCAL)
+
+    profile = await aggregator.get_artist_profile_aggregated(
+        primary_service=primary_service,
+        primary_service_id=primary_service_id,
+        artist_name=artist_name,
+        services=target_services,
+        adapters_by_service=user_adapters,
+    )
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Artist not found",
+        )
+
+    liked_keys = await get_user_liked_keys(db, current_user.id if current_user else None)
+    top_tracks_out: list[TrackRead] = []
+    for t in profile.top_tracks:
+        t_dict = t.to_frontend_dict()
+        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
+            t_dict["liked"] = True
+        top_tracks_out.append(TrackRead(**t_dict))
+
+    albums_out = [
+        ArtistAlbumRead(
+            **item.album.to_frontend_dict(),
+            sources=[
+                ArtistAlbumSourceRead(
+                    service=srv.value,
+                    service_id=sid,
+                    external_url=ext,
+                )
+                for srv, sid, ext in item.sources
+            ],
+        )
+        for item in profile.albums
+    ]
+
+    return ArtistProfileRead(
+        name=profile.name,
+        service=profile.service.value,
+        service_id=profile.service_id,
+        genres=list(profile.genres),
+        cover=str(profile.artwork_url) if profile.artwork_url else None,
+        artwork_url=str(profile.artwork_url) if profile.artwork_url else None,
+        external_url=str(profile.external_url) if profile.external_url else None,
+        description=profile.description,
+        subscribers=profile.subscribers,
+        sources=[
+            ArtistSourceRead(
+                service=src.service.value,
+                service_id=src.service_id,
+                name=src.name,
+                cover=str(src.artwork_url) if src.artwork_url else None,
+                external_url=str(src.external_url) if src.external_url else None,
+            )
+            for src in profile.sources
+        ],
+        albums=albums_out,
+        top_tracks=top_tracks_out,
+        related_artists=[
+            ArtistRead(
+                service=rel.service.value,
+                service_id=rel.service_id,
+                name=rel.name,
+                genres=list(rel.genres),
+                cover=str(rel.artwork_url) if rel.artwork_url else None,
+                artwork_url=str(rel.artwork_url) if rel.artwork_url else None,
+                external_url=str(rel.external_url) if rel.external_url else None,
+            )
+            for rel in profile.related_artists
+        ],
+        errors=[
+            ServiceErrorRead(
+                service=e.service.value,
+                kind=e.kind.value,
+                message=e.message,
+                status_code=e.status_code,
+            )
+            for e in profile.errors
+        ],
+    )
+
+
+@router.get("/artists/lookup/profile", response_model=ArtistProfileRead)
+async def lookup_artist_profile(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    name: str = Query(..., min_length=1, description="Artist name"),
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistProfileRead:
+    """Retrieve aggregated artist profile across services by artist name."""
+    return await _build_artist_profile_response(
+        db,
+        current_user,
+        services,
+        artist_name=name,
+    )
+
+
+@router.get("/artists/{service}/{service_id}/profile", response_model=ArtistProfileRead)
+async def get_artist_profile(
+    service: ServiceName,
+    service_id: ServiceId,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    name: str | None = Query(None, description="Optional artist name hint"),
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistProfileRead:
+    """Retrieve aggregated artist profile, albums, and top tracks across services."""
+    return await _build_artist_profile_response(
+        db,
+        current_user,
+        services,
+        primary_service=service,
+        primary_service_id=service_id,
+        artist_name=name,
+    )
 
 
 @router.get("/artists/{service}/{service_id}", response_model=ArtistRead)

@@ -12,6 +12,7 @@ from .base import AdapterError, BaseMusicAdapter
 from .dto import (
     AlbumDTO,
     ArtistDTO,
+    ArtistProfileDTO,
     ErrorKind,
     PlaybackDTO,
     PlaybackKind,
@@ -27,8 +28,10 @@ log = logging.getLogger(__name__)
 _API_BASE = "https://api.spotify.com/v1"
 _TOKEN_URL = "https://accounts.spotify.com/api/token"
 _ALBUM_CACHE_TTL = 600.0
+_ARTIST_PROFILE_CACHE_TTL = 1800.0
 _RECOMMENDATION_CACHE_TTL = 900.0
 _ALBUM_CACHE: dict[str, tuple[float, AlbumDTO]] = {}
+_ARTIST_PROFILE_CACHE: dict[str, tuple[float, ArtistProfileDTO]] = {}
 _TRACK_CACHE: dict[str, tuple[float, TrackDTO]] = {}
 _PLAYLIST_SNAPSHOT_CACHE: dict[str, tuple[str, PlaylistDTO]] = {}
 _ARTIST_TOP_TRACKS_CACHE: dict[str, tuple[float, list[TrackDTO]]] = {}
@@ -475,6 +478,55 @@ class SpotifyAdapter(BaseMusicAdapter):
         data = self._request("GET", f"/artists/{service_id}", allow_404=True)
         return _to_artist(data)
 
+    def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
+        cached = _ttl_cache_get(_ARTIST_PROFILE_CACHE, service_id, _ARTIST_PROFILE_CACHE_TTL)
+        if cached is not None:
+            return cached
+        data = self._request("GET", f"/artists/{service_id}", allow_404=True)
+        artist_dto = _to_artist(data)
+        if artist_dto is None or not data:
+            return None
+
+        albums: list[AlbumDTO] = []
+        seen_ids: set[str] = set()
+        for page_offset in (0, 10):
+            try:
+                alb_data = self._request(
+                    "GET",
+                    f"/artists/{service_id}/albums",
+                    params={"include_groups": "album,single", "limit": 10, "offset": page_offset},
+                    allow_404=True,
+                ) or {}
+            except AdapterError as exc:
+                log.warning("Spotify artist albums failed for %s (offset=%d): %s", service_id, page_offset, exc)
+                break
+            for item in alb_data.get("items") or []:
+                if not isinstance(item, dict):
+                    continue
+                if (alb := _to_album(item)) and alb.service_id not in seen_ids:
+                    seen_ids.add(alb.service_id)
+                    albums.append(alb)
+            if not alb_data.get("next"):
+                break
+
+        raw_top = self._get_artist_top_tracks(service_id)
+        if not raw_top:
+            norm_name = artist_dto.name.casefold()
+            searched = self._search_tracks_cached(artist_dto.name, limit=10)
+            by_artist = [t for t in searched if any(a.casefold() == norm_name for a in t.artists)]
+            raw_top = by_artist or searched
+        top_tracks = tuple(raw_top[:15])
+        followers = (data.get("followers") or {}).get("total")
+        profile = ArtistProfileDTO(
+            artist=artist_dto,
+            subscribers=int(followers) if isinstance(followers, int) and followers > 0 else None,
+            albums=tuple(albums),
+            top_tracks=top_tracks,
+        )
+        if albums or top_tracks:
+            _ttl_cache_set(_ARTIST_PROFILE_CACHE, service_id, profile)
+        return profile
+
     def _paginate_tracks(
         self,
         initial_page: dict[str, Any],
@@ -712,6 +764,7 @@ class SpotifyAdapter(BaseMusicAdapter):
             top_data = self._request("GET", f"/artists/{artist_id}/top-tracks", params={"market": "from_token"}) or {}
         except AdapterError as exc:
             log.debug("Spotify artist top-tracks failed for %s: %s", artist_id, exc)
+            _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, artist_id, [])
             return []
         tracks = [dt for item in (top_data.get("tracks") or []) if (dt := _to_track(item)) is not None]
         _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, artist_id, tracks)

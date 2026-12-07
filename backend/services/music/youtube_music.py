@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar
@@ -24,6 +25,7 @@ from .base import AdapterError, BaseMusicAdapter
 from .dto import (
     AlbumDTO,
     ArtistDTO,
+    ArtistProfileDTO,
     ErrorKind,
     PlaybackDTO,
     PlaybackKind,
@@ -38,6 +40,8 @@ from .youtube_data_api import YouTubeDataApi
 log = logging.getLogger(__name__)
 
 _WEB_URL = "https://music.youtube.com"
+_ARTIST_PROFILE_CACHE_TTL = 1800.0
+_ARTIST_PROFILE_CACHE: dict[str, tuple[float, ArtistProfileDTO]] = {}
 
 _SEARCH_FILTERS: dict[SearchType, Any] = {
     SearchType.TRACK: "songs",
@@ -393,6 +397,66 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 return None
             raise
         return _to_artist(data, channel_id=cid)
+
+    def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
+        cid = service_id.strip()
+        if not _CHANNEL_ID_RE.search(cid):
+            raise AdapterError(ErrorKind.UNKNOWN, f"Некорректный id артиста {service_id!r}, ожидается 'UC...'")
+        now = time.monotonic()
+        cached = _ARTIST_PROFILE_CACHE.get(cid)
+        if cached and (now - cached[0]) < _ARTIST_PROFILE_CACHE_TTL:
+            return cached[1]
+        try:
+            with _translate_errors():
+                data = self._yt.get_artist(cid)
+        except AdapterError as e:
+            if e.kind is ErrorKind.UNAVAILABLE:
+                return None
+            raise
+        if not data:
+            return None
+        artist_dto = _to_artist(data, channel_id=cid)
+        if artist_dto is None:
+            return None
+
+        albums: list[AlbumDTO] = []
+        seen_album_ids: set[str] = set()
+        for group_key, default_type in (("albums", "Альбом"), ("singles", "Сингл")):
+            raw_items = (data.get(group_key) or {}).get("results") or []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                enriched = dict(item)
+                if not enriched.get("artists"):
+                    enriched["artists"] = [{"name": artist_dto.name, "id": cid}]
+                alb = _to_album(enriched)
+                if alb and alb.service_id not in seen_album_ids:
+                    seen_album_ids.add(alb.service_id)
+                    if not item.get("year") and default_type == "Сингл":
+                        alb = alb.model_copy(update={"subtitle": f"{artist_dto.name} · сингл"})
+                    albums.append(alb)
+
+        raw_songs = (data.get("songs") or {}).get("results") or []
+        top_tracks = tuple(dt for item in raw_songs[:15] if isinstance(item, dict) and (dt := _to_track(item)))
+
+        raw_related = (data.get("related") or {}).get("results") or []
+        related = tuple(da for item in raw_related[:10] if isinstance(item, dict) and (da := _to_artist(item)))
+
+        desc = data.get("description")
+        subs = data.get("subscribers")
+
+        profile = ArtistProfileDTO(
+            artist=artist_dto,
+            description=str(desc).strip() if isinstance(desc, str) and desc.strip() else None,
+            subscribers=subs if isinstance(subs, (str, int)) and subs else None,
+            albums=tuple(albums[:40]),
+            top_tracks=top_tracks,
+            related_artists=related,
+        )
+        if len(_ARTIST_PROFILE_CACHE) >= 200:
+            _ARTIST_PROFILE_CACHE.clear()
+        _ARTIST_PROFILE_CACHE[cid] = (now, profile)
+        return profile
 
     def get_album(self, service_id: str) -> AlbumDTO | None:
         aid = service_id.strip()

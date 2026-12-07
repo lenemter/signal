@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import Cover from "./Cover.tsx";
+import { useAppContext } from "../shared/AppContext.tsx";
 import { fallbackCover } from "../shared/coverTemplates.ts";
 import { formatTime } from "../shared/format.ts";
 import { playedDuration } from "../shared/player/trims.ts";
@@ -26,7 +27,16 @@ type TrackRowProps = {
 }
 
 function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, removeTitle = "Убрать из плейлиста", onUnavailableClick }: TrackRowProps) {
+    const { onOpenArtist } = useAppContext();
     const [isLiked, setIsLiked] = useState(track.liked === true);
+
+    const artistNames = track.artists && track.artists.length > 1
+        ? track.artists
+        : (!track.artistIds || track.artistIds.length === 0) && track.artist.includes(",")
+            ? track.artist.split(/\s*,\s*/).filter(Boolean)
+            : track.artists && track.artists.length > 0
+                ? track.artists
+                : [track.artist];
 
     function getTagTitle(code: string) {
         const service = services.find((item) => item.code === code);
@@ -48,9 +58,29 @@ function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, remove
             <Cover src={track.cover} size="row" fallback={fallbackCover(track.id)}/>
 
             <span className="track-info">
-                <span className="track-title">{track.title}</span>
+                <span className="track-title" title={track.title}>{track.title}</span>
                 <span className="track-artist">
-                    {track.artist}
+                    <span className="track-artist-names">
+                        {artistNames.map((name, idx) => (
+                            <span key={name + idx}>
+                                {idx > 0 && ", "}
+                                <button
+                                    type="button"
+                                    className="link-plain track-artist-link"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onOpenArtist({
+                                            service: track.service !== "vk" && track.service !== "local" ? track.service : undefined,
+                                            serviceId: track.service !== "vk" && track.service !== "local" ? track.artistIds?.[idx] : undefined,
+                                            name,
+                                        });
+                                    }}
+                                >
+                                    {name}
+                                </button>
+                            </span>
+                        ))}
+                    </span>
                     {track.edited && <span style={{color: "var(--accent)"}} title="С вашими правками"><EditorIcon width={12} height={12}/></span>}
                 </span>
             </span>

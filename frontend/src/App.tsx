@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Navbar from "./widgets/Navbar.tsx";
 import Header from "./widgets/Header.tsx";
 import MainPage from "./pages/MainPage.tsx";
+import ArtistPage from "./pages/ArtistPage.tsx";
 import AuthPage from "./pages/AuthPage.tsx";
 import Player from "./widgets/Player.tsx";
 import SourcesModal from "./widgets/SourcesModal.tsx";
@@ -23,7 +24,7 @@ import { AppContext } from "./shared/AppContext.tsx";
 import { dropTrim } from "./shared/player/trims.ts";
 import { usePlaylists } from "./shared/usePlaylists.ts";
 import { homeRoute } from "./shared/route.ts";
-import type { SearchCollectionRef, SearchFilter } from "./shared/route.ts";
+import type { ArtistRef, SearchCollectionRef, SearchFilter } from "./shared/route.ts";
 import { useOverlayHistory } from "./shared/useOverlayHistory.ts";
 import type { LibraryPlaylist } from "./shared/usePlaylists.ts";
 import { createPlaylist, deletePlaylist, renamePlaylist, subscribeAddToPlaylist } from "./shared/playlists.ts";
@@ -93,7 +94,7 @@ function App() {
         openOverlay,
         closeOverlay,
     } = useOverlayHistory(isMobile, hasDialog, closeDialogs);
-    const { page, query: searchQuery, searchFilter = "all", playlistId: openPlaylistId, collection: searchCollection = null } = route;
+    const { page, query: searchQuery, searchFilter = "all", playlistId: openPlaylistId, collection: searchCollection = null, artist: openArtistRef = null } = route;
 
     const activeWaveSeed = player.isEndless ? waveSeed : isWaveResumed ? undefined : waveSeed;
 
@@ -217,6 +218,14 @@ function App() {
 
     function openSearchCollection(collection: SearchCollectionRef | null) {
         navigate({ ...route, page: route.page === "library" ? "library" : "search", collection });
+    }
+
+    function openArtist(artist: ArtistRef) {
+        navigate({ page: "artist", playlistId: null, query: "", searchFilter: "all", collection: null, artist });
+    }
+
+    function openArtistCollection(collection: SearchCollectionRef | null) {
+        navigate({ ...route, page: "artist", collection });
     }
 
     async function handleNameSubmit(name: string) {
@@ -399,6 +408,7 @@ function App() {
               onSearch: setSearchQuery,
               onOpenSources: () => openOverlay("sources"),
               onPlayTrack: player.playTrack,
+              onOpenArtist: openArtist,
           }}
       >
       <div className={["app", player.isPlaying ? "is-playing" : "", isMobile ? "is-mobile" : "", isMobile && isPlayerExpanded ? "player-expanded" : ""].filter(Boolean).join(" ")}>
@@ -430,6 +440,20 @@ function App() {
                       />
                       <SourcesModal services={services} onUpdate={setServices} onClose={() => closeOverlay("sources")} asPage/>
                   </main>
+              ) : page === "artist" && openArtistRef ? (
+                  <ArtistPage
+                      key={(openArtistRef.service ?? "name") + ":" + (openArtistRef.serviceId ?? openArtistRef.name)}
+                      artist={openArtistRef}
+                      selectedCollectionRef={searchCollection}
+                      onSelectCollection={openArtistCollection}
+                      onBack={() => {
+                          if (window.history.length > 1) {
+                              window.history.back();
+                          } else {
+                              navigate(homeRoute, true);
+                          }
+                      }}
+                  />
               ) : page === "library" && searchQuery === "" ? (
                   <LibraryPage
                       playlists={playlists}

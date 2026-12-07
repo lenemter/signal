@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol, TypeVar
 
 from app.config import settings
@@ -12,6 +15,7 @@ from .dto import (
     SERVICE_CODE_MAP,
     AlbumDTO,
     ArtistDTO,
+    ArtistProfileDTO,
     ErrorKind,
     PlaylistDTO,
     SearchResultDTO,
@@ -53,6 +57,34 @@ class ServiceCredentials(Protocol):
     account_id: str | None
 
 
+_ARTIST_INDEX_TTL = 3600.0
+_ARTIST_PROFILE_TTL = 1200.0
+_ALBUM_EDITION_RE = re.compile(r"\s*[\(\[](?:deluxe|remaster(?:ed)?|explicit|expanded|bonus|anniversary|special)[^\)\]]*[\)\]]", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class AggregatedArtistAlbum:
+    album: AlbumDTO
+    sources: tuple[tuple[Service, str, str | None], ...]
+
+
+@dataclass(frozen=True)
+class AggregatedArtistProfile:
+    service: Service
+    service_id: str
+    name: str
+    genres: tuple[str, ...]
+    artwork_url: str | None
+    external_url: str | None
+    description: str | None
+    subscribers: str | int | None
+    sources: tuple[ArtistDTO, ...]
+    albums: tuple[AggregatedArtistAlbum, ...]
+    top_tracks: tuple[TrackDTO, ...]
+    related_artists: tuple[ArtistDTO, ...]
+    errors: tuple[ServiceErrorDTO, ...]
+
+
 class MusicAggregator:
     """Aggregates searches and track/media retrieval across music services.
 
@@ -71,6 +103,9 @@ class MusicAggregator:
 
     def __init__(self) -> None:
         self._adapters: dict[Service, BaseMusicAdapter] = {}
+        self._artist_id_index: dict[tuple[Service, str], tuple[float, str | None]] = {}
+        self._artist_profile_cache: dict[str, tuple[float, AggregatedArtistProfile]] = {}
+        self._artist_profile_inflight: dict[str, asyncio.Future[AggregatedArtistProfile | None]] = {}
         self._init_adapters()
 
     def _init_adapters(self) -> None:
@@ -367,6 +402,7 @@ class MusicAggregator:
             all_errors.extend(r.errors)
 
         merged_tracks = self._rank_tracks(self._aggregate_tracks(all_tracks), query, best_ranks)
+        self._index_artists_from_results(all_artists, all_tracks)
 
         return SearchResultDTO(
             query=query,
@@ -482,6 +518,305 @@ class MusicAggregator:
         if not adapter:
             return None
         return await asyncio.to_thread(adapter.get_artist, service_id)
+
+    def _index_artist_id(self, service: Service, name: str, service_id: str | None) -> None:
+        norm = self._norm_text(name)
+        if not norm:
+            return
+        if len(self._artist_id_index) >= 2000:
+            self._artist_id_index.clear()
+        self._artist_id_index[(service, norm)] = (time.monotonic(), service_id)
+
+    def _lookup_indexed_artist_id(self, service: Service, norm_name: str) -> tuple[bool, str | None]:
+        entry = self._artist_id_index.get((service, norm_name))
+        if not entry:
+            return False, None
+        ts, sid = entry
+        if (time.monotonic() - ts) >= _ARTIST_INDEX_TTL:
+            self._artist_id_index.pop((service, norm_name), None)
+            return False, None
+        return True, sid
+
+    def _index_artists_from_results(self, artists: Sequence[ArtistDTO], tracks: Sequence[TrackDTO]) -> None:
+        for a in artists:
+            self._index_artist_id(a.service, a.name, a.service_id)
+        for t in tracks:
+            if t.artist_ids and len(t.artist_ids) == len(t.artists):
+                for name, aid in zip(t.artists, t.artist_ids, strict=False):
+                    if aid:
+                        self._index_artist_id(t.service, name, aid)
+
+    @classmethod
+    def _album_dedup_key(cls, album: AlbumDTO) -> tuple[str, int | None]:
+        cleaned = _ALBUM_EDITION_RE.sub("", album.title).strip()
+        return cls._norm_text(cleaned or album.title), album.year
+
+    async def _fetch_single_artist_profile(
+        self,
+        service: Service,
+        service_id: str,
+        adapter: BaseMusicAdapter,
+    ) -> ArtistProfileDTO | None:
+        fn = getattr(adapter, "get_artist_profile", None)
+        if callable(fn):
+            profile = await asyncio.wait_for(
+                asyncio.to_thread(fn, service_id),
+                timeout=self.REQUEST_TIMEOUT_SECONDS,
+            )
+            if isinstance(profile, ArtistProfileDTO):
+                self._index_artist_id(service, profile.artist.name, profile.artist.service_id)
+                return profile
+        dto = await asyncio.wait_for(
+            asyncio.to_thread(adapter.get_artist, service_id),
+            timeout=self.REQUEST_TIMEOUT_SECONDS,
+        )
+        if dto is None:
+            return None
+        self._index_artist_id(service, dto.name, dto.service_id)
+        return ArtistProfileDTO(artist=dto)
+
+    async def _resolve_artist_profile_by_name(
+        self,
+        service: Service,
+        artist_name: str,
+        adapter: BaseMusicAdapter,
+    ) -> tuple[ArtistProfileDTO | None, ServiceErrorDTO | None]:
+        norm = self._norm_text(artist_name)
+        hit, cached_id = self._lookup_indexed_artist_id(service, norm)
+        try:
+            if not hit:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(adapter.search, artist_name, {SearchType.ARTIST}, 3, 0),
+                    timeout=self.REQUEST_TIMEOUT_SECONDS,
+                )
+                exact = next((a for a in res.artists if self._norm_text(a.name) == norm), None)
+                matched = exact or (res.artists[0] if res.artists and norm in self._norm_text(res.artists[0].name) else None)
+                cached_id = matched.service_id if matched else None
+                self._index_artist_id(service, artist_name, cached_id)
+            if not cached_id:
+                return None, None
+            profile = await self._fetch_single_artist_profile(service, cached_id, adapter)
+            return profile, None
+        except AdapterError as e:
+            return None, ServiceErrorDTO(
+                service=service,
+                kind=e.kind,
+                message=_friendly_error_message(e.kind),
+                status_code=e.status_code,
+            )
+        except TimeoutError:
+            return None, ServiceErrorDTO(
+                service=service,
+                kind=ErrorKind.TIMEOUT,
+                message=_friendly_error_message(ErrorKind.TIMEOUT),
+            )
+        except Exception as e:  # noqa: BLE001
+            log.warning("Artist lookup failed on %s for %r: %s", service.value, artist_name, e)
+            return None, None
+
+    async def get_artist_profile_aggregated(
+        self,
+        *,
+        primary_service: Service | None = None,
+        primary_service_id: str | None = None,
+        artist_name: str | None = None,
+        services: Sequence[Service] = (),
+        adapters_by_service: Mapping[Service, BaseMusicAdapter] | None = None,
+    ) -> AggregatedArtistProfile | None:
+        adapters = dict(adapters_by_service or {})
+        service_list = tuple(dict.fromkeys(services))
+        cache_key = (
+            f"{primary_service.value if primary_service else 'none'}:"
+            f"{primary_service_id or ''}:{self._norm_text(artist_name or '')}:"
+            f"{','.join(sorted(s.value for s in service_list))}"
+        )
+
+        cached = self._artist_profile_cache.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _ARTIST_PROFILE_TTL:
+            return cached[1]
+
+        inflight = self._artist_profile_inflight.get(cache_key)
+        if inflight is not None:
+            return await inflight
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[AggregatedArtistProfile | None] = loop.create_future()
+        self._artist_profile_inflight[cache_key] = future
+        try:
+            result = await self._build_artist_profile_aggregated(
+                primary_service=primary_service,
+                primary_service_id=primary_service_id,
+                artist_name=artist_name,
+                services=service_list,
+                adapters=adapters,
+            )
+            if result is not None:
+                if len(self._artist_profile_cache) >= 150:
+                    self._artist_profile_cache.clear()
+                self._artist_profile_cache[cache_key] = (time.monotonic(), result)
+            future.set_result(result)
+            return result
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+            raise
+        finally:
+            self._artist_profile_inflight.pop(cache_key, None)
+
+    async def _build_artist_profile_aggregated(
+        self,
+        *,
+        primary_service: Service | None,
+        primary_service_id: str | None,
+        artist_name: str | None,
+        services: tuple[Service, ...],
+        adapters: dict[Service, BaseMusicAdapter],
+    ) -> AggregatedArtistProfile | None:
+        profiles: list[ArtistProfileDTO] = []
+        errors: list[ServiceErrorDTO] = []
+
+        if primary_service and primary_service_id and primary_service not in (Service.VK, Service.LOCAL):
+            primary_adapter = adapters.get(primary_service) or self.get_adapter(primary_service)
+            if primary_adapter is not None:
+                try:
+                    primary_profile = await self._fetch_single_artist_profile(
+                        primary_service, primary_service_id, primary_adapter,
+                    )
+                    if primary_profile is not None:
+                        profiles.append(primary_profile)
+                except AdapterError as e:
+                    errors.append(
+                        ServiceErrorDTO(
+                            service=primary_service,
+                            kind=e.kind,
+                            message=_friendly_error_message(e.kind),
+                            status_code=e.status_code,
+                        )
+                    )
+                except TimeoutError:
+                    errors.append(
+                        ServiceErrorDTO(
+                            service=primary_service,
+                            kind=ErrorKind.TIMEOUT,
+                            message=_friendly_error_message(ErrorKind.TIMEOUT),
+                        )
+                    )
+
+        canonical_name = (
+            profiles[0].artist.name
+            if profiles
+            else (artist_name.strip() if artist_name else "")
+        )
+        if not canonical_name:
+            return None
+
+        secondary_tasks = []
+        for svc in services:
+            if svc in (Service.VK, Service.LOCAL, Service.SOUNDCLOUD):
+                continue
+            if profiles and svc == profiles[0].artist.service:
+                continue
+            adapter = adapters.get(svc) or self.get_adapter(svc)
+            if adapter is None:
+                continue
+            secondary_tasks.append(self._resolve_artist_profile_by_name(svc, canonical_name, adapter))
+
+        if secondary_tasks:
+            secondary_results = await asyncio.gather(*secondary_tasks)
+            for prof, err in secondary_results:
+                if prof is not None:
+                    profiles.append(prof)
+                if err is not None:
+                    errors.append(err)
+
+        local_tracks: list[TrackDTO] = []
+        local_adapter = adapters.get(Service.LOCAL)
+        if local_adapter is not None:
+            norm_target = self._norm_text(canonical_name)
+            try:
+                local_res = local_adapter.search(canonical_name, {SearchType.TRACK}, 20, 0)
+                local_tracks = [
+                    t for t in local_res.tracks
+                    if any(self._norm_text(a) == norm_target for a in t.artists)
+                ]
+            except Exception:  # noqa: BLE001
+                local_tracks = []
+
+        if not profiles and not local_tracks:
+            return None
+
+        primary_artist = profiles[0].artist if profiles else ArtistDTO(
+            service=Service.LOCAL,
+            service_id=canonical_name,
+            name=canonical_name,
+        )
+
+        # Merge genres
+        genres_out: list[str] = []
+        seen_genres: set[str] = set()
+        for p in profiles:
+            for g in p.artist.genres:
+                gl = g.strip().casefold()
+                if gl and gl not in seen_genres:
+                    seen_genres.add(gl)
+                    genres_out.append(g.strip())
+
+        artwork_url = next((p.artist.artwork_url for p in profiles if p.artist.artwork_url), None)
+        description = next((p.description for p in profiles if p.description), None)
+        subscribers = next((p.subscribers for p in profiles if p.subscribers is not None), None)
+
+        # Merge albums across services
+        album_groups: dict[tuple[str, int | None], list[AlbumDTO]] = {}
+        album_order: list[tuple[str, int | None]] = []
+        for p in profiles:
+            for alb in p.albums:
+                key = self._album_dedup_key(alb)
+                if key not in album_groups:
+                    album_groups[key] = []
+                    album_order.append(key)
+                if not any(existing.service == alb.service for existing in album_groups[key]):
+                    album_groups[key].append(alb)
+
+        merged_albums: list[AggregatedArtistAlbum] = []
+        for key in album_order:
+            group = album_groups[key]
+            best = next((a for a in group if a.artwork_url), group[0])
+            sources = tuple((a.service, a.service_id, a.external_url) for a in group)
+            merged_albums.append(AggregatedArtistAlbum(album=best, sources=sources))
+
+        merged_albums.sort(key=lambda item: (item.album.year or 0, item.album.title.casefold()), reverse=True)
+
+        # Merge top tracks across services + local uploads
+        all_tracks: list[TrackDTO] = list(local_tracks)
+        for p in profiles:
+            all_tracks.extend(p.top_tracks)
+        merged_tracks = tuple(self._aggregate_tracks(all_tracks)[:25])
+
+        # Merge related artists
+        related_out: list[ArtistDTO] = []
+        seen_related: set[str] = {self._norm_text(canonical_name)}
+        for p in profiles:
+            for rel in p.related_artists:
+                rn = self._norm_text(rel.name)
+                if rn and rn not in seen_related:
+                    seen_related.add(rn)
+                    related_out.append(rel)
+
+        return AggregatedArtistProfile(
+            service=primary_artist.service,
+            service_id=primary_artist.service_id,
+            name=primary_artist.name,
+            genres=tuple(genres_out),
+            artwork_url=artwork_url,
+            external_url=primary_artist.external_url,
+            description=description,
+            subscribers=subscribers,
+            sources=tuple(p.artist for p in profiles),
+            albums=tuple(merged_albums),
+            top_tracks=merged_tracks,
+            related_artists=tuple(related_out[:12]),
+            errors=tuple(errors),
+        )
 
     async def get_playlist(
         self,

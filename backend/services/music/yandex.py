@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar
@@ -28,6 +29,7 @@ from .base import AdapterError, BaseMusicAdapter
 from .dto import (
     AlbumDTO,
     ArtistDTO,
+    ArtistProfileDTO,
     ErrorKind,
     PlaybackDTO,
     PlaybackKind,
@@ -41,6 +43,8 @@ from .dto import (
 log = logging.getLogger(__name__)
 
 _WEB_URL = "https://music.yandex.ru"
+_ARTIST_PROFILE_CACHE_TTL = 1800.0
+_ARTIST_PROFILE_CACHE: dict[str, tuple[float, ArtistProfileDTO]] = {}
 
 
 @contextmanager
@@ -288,6 +292,54 @@ class YandexMusicAdapter(BaseMusicAdapter):
             except (NotFoundError, BadRequestError):
                 return None
         return _to_artist(found[0]) if found else None
+
+    def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
+        now = time.monotonic()
+        cached = _ARTIST_PROFILE_CACHE.get(service_id)
+        if cached and (now - cached[0]) < _ARTIST_PROFILE_CACHE_TTL:
+            return cached[1]
+        with _translate_errors():
+            try:
+                brief = self._client.artists_brief_info(service_id)
+            except (NotFoundError, BadRequestError):
+                return None
+        if brief is None:
+            return None
+        artist_dto = _to_artist(getattr(brief, "artist", None))
+        if artist_dto is None:
+            return None
+
+        raw_albums = list(getattr(brief, "albums", None) or [])
+        seen_album_ids: set[str] = set()
+        albums: list[AlbumDTO] = []
+        for alb in raw_albums[:40]:
+            if (dto := _to_album(alb)) and dto.service_id not in seen_album_ids:
+                seen_album_ids.add(dto.service_id)
+                albums.append(dto)
+
+        raw_tracks = list(getattr(brief, "popular_tracks", None) or [])
+        top_tracks = tuple(dt for t in raw_tracks[:15] if (dt := _to_track(t)))
+
+        raw_similar = list(getattr(brief, "similar_artists", None) or [])
+        related = tuple(da for a in raw_similar[:10] if (da := _to_artist(a)))
+
+        raw_desc = getattr(getattr(brief, "artist", None), "description", None)
+        desc = getattr(raw_desc, "text", None) if raw_desc is not None and not isinstance(raw_desc, str) else raw_desc
+        counts = getattr(getattr(brief, "artist", None), "counts", None)
+        likes_count = getattr(getattr(brief, "artist", None), "likes_count", None) or getattr(counts, "tracks", None)
+
+        profile = ArtistProfileDTO(
+            artist=artist_dto,
+            description=str(desc) if isinstance(desc, str) and desc.strip() else None,
+            subscribers=int(likes_count) if isinstance(likes_count, int) and likes_count > 0 else None,
+            albums=tuple(albums),
+            top_tracks=top_tracks,
+            related_artists=related,
+        )
+        if len(_ARTIST_PROFILE_CACHE) >= 200:
+            _ARTIST_PROFILE_CACHE.clear()
+        _ARTIST_PROFILE_CACHE[service_id] = (now, profile)
+        return profile
 
     def get_album(self, service_id: str) -> AlbumDTO | None:
         with _translate_errors():

@@ -1,4 +1,5 @@
 import { logout } from "./api.ts";
+import { clearArtistCache } from "./artistCache.ts";
 import { clearSkipConfirmStorage } from "./confirm.ts";
 import { clearLikedCache } from "./favorites.ts";
 import { clearHistoryCache } from "./history.ts";
@@ -25,4 +26,5 @@ export function clearLocalData() {
     clearSavedAlbumsCache();
     clearTrimsCache();
     clearSearchCache();
+    clearArtistCache();
 }

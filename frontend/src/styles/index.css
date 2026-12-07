@@ -288,7 +288,9 @@ body {
 .navbar {
   background-color: var(--dark);
   border-radius: var(--default-radius);
-  min-width: 272px;
+  width: 286px;
+  min-width: 286px;
+  flex: 0 0 286px;
   padding: 24px 16px;
   box-sizing: border-box;
   overflow-y: auto;
@@ -828,6 +830,9 @@ body {
 
 .track-title {
   font-family: 'Manrope-Bold', sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .track.playing .track-title {
@@ -4750,5 +4755,220 @@ body {
 
   .hero-counter {
     margin-left: auto;
+  }
+}
+
+/* ================= ARTIST PAGE & CARDS ================= */
+
+.track-artist-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-artist-link {
+  display: inline;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  transition: color 0.15s ease;
+}
+
+.track-artist-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.artist-page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.artist-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.artist-avatar {
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.artist-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.artist-avatar-fallback {
+  font-family: var(--font-display, inherit);
+  font-size: 56px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.artist-hero-meta {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.artist-eyebrow {
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.artist-title {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 44px);
+  line-height: 1.08;
+}
+
+.artist-stats {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.artist-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.artist-sources {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.artist-source-link {
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.artist-source-link:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.artist-bio {
+  margin-top: 6px;
+  max-width: 72ch;
+}
+
+.artist-bio-text {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.artist-bio-text.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+.artist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.artist-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 16px 12px;
+  border-radius: 16px;
+  background: var(--surface, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.artist-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+}
+
+.artist-card-avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.artist-card-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.artist-card-name {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artist-card-service {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.artist-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .artist-avatar {
+    width: 120px;
+    height: 120px;
+  }
+
+  .artist-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 12px;
   }
 }

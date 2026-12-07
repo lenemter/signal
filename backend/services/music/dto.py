@@ -144,6 +144,17 @@ class ArtistDTO(BaseModel):
     external_url: str | None = None
 
 
+class ArtistProfileDTO(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    artist: ArtistDTO
+    description: str | None = None
+    subscribers: str | int | None = None
+    albums: tuple[AlbumDTO, ...] = ()
+    top_tracks: tuple[TrackDTO, ...] = ()
+    related_artists: tuple[ArtistDTO, ...] = ()
+
+
 class AlbumDTO(BaseModel):
     model_config = ConfigDict(frozen=True)
 

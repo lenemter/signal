@@ -80,6 +80,41 @@ class ArtistRead(BaseModel):
     external_url: str | None = None
 
 
+class ArtistSourceRead(BaseModel):
+    service: str
+    service_id: str
+    name: str
+    cover: str | None = None
+    external_url: str | None = None
+
+
+class ArtistAlbumSourceRead(BaseModel):
+    service: str
+    service_id: str
+    external_url: str | None = None
+
+
+class ArtistAlbumRead(AlbumRead):
+    sources: list[ArtistAlbumSourceRead] = []
+
+
+class ArtistProfileRead(BaseModel):
+    name: str
+    service: str
+    service_id: str
+    genres: list[str] = []
+    cover: str | None = None
+    artwork_url: str | None = None
+    external_url: str | None = None
+    description: str | None = None
+    subscribers: str | int | None = None
+    sources: list[ArtistSourceRead] = []
+    albums: list[ArtistAlbumRead] = []
+    top_tracks: list[TrackRead] = []
+    related_artists: list[ArtistRead] = []
+    errors: list[ServiceErrorRead] = []
+
+
 class PlaylistRead(BaseModel):
     id: int
     service: str

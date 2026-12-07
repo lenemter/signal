@@ -12,7 +12,7 @@ import { getServiceName } from "../shared/music/services.ts";
 import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from "../shared/savedAlbums.ts";
 import { getFreshSearchCache, getSearchCacheKey, inFlightSearchRequests, setSearchCache } from "../shared/searchCache.ts";
 import { showToast } from "../shared/toast.ts";
-import type { AlbumRead, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
+import type { AlbumRead, ArtistRead, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import type { Service, Track, UserFile } from "../shared/types.ts";
@@ -34,9 +34,10 @@ type SearchResultsProps = {
 }
 
 const FILTER_OPTIONS: { id: SearchFilter; label: string; types: SearchType[] }[] = [
-    { id: "all", label: "Всё", types: ["track", "album", "playlist"] },
+    { id: "all", label: "Всё", types: ["track", "album", "artist", "playlist"] },
     { id: "track", label: "Треки", types: ["track"] },
     { id: "album", label: "Альбомы", types: ["album"] },
+    { id: "artist", label: "Исполнители", types: ["artist"] },
     { id: "playlist", label: "Плейлисты", types: ["playlist"] },
 ];
 
@@ -91,7 +92,7 @@ function playlistToLibraryPlaylist(playlist: PlaylistSearchResult): LibraryPlayl
 }
 
 function SearchResults({ query, filter: filterProp, onFilterChange, selectedCollectionRef = null, onSelectCollection, currentTrack, services, searchServices, files, onPlay, onClose, onOpenSources }: SearchResultsProps) {
-    const { servicesReady } = useAppContext();
+    const { servicesReady, onOpenArtist } = useAppContext();
     const hasLinked = services.some((service) => service.linked);
     const hasConnected = services.some((service) => service.online);
     const noSearchServiceSelected = servicesReady && hasConnected && searchServices.length === 0;
@@ -103,13 +104,14 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
     const setFilter = onFilterChange ?? setLocalFilter;
     const [remoteTracks, setRemoteTracks] = useState<Track[]>(() => initialCached?.tracks ?? []);
     const [albums, setAlbums] = useState<AlbumRead[]>(() => initialCached?.albums ?? []);
+    const [artists, setArtists] = useState<ArtistRead[]>(() => initialCached?.artists ?? []);
     const [playlists, setPlaylists] = useState<PlaylistSearchResult[]>(() => initialCached?.playlists ?? []);
     const [serviceErrors, setServiceErrors] = useState<ServiceError[]>(() => initialCached?.errors ?? []);
     const [offsets, setOffsets] = useState<Record<SearchFilter, number>>(
-        () => initialCached?.offsets ?? { all: 0, track: 0, album: 0, playlist: 0 },
+        () => initialCached?.offsets ?? { all: 0, track: 0, album: 0, artist: 0, playlist: 0 },
     );
     const [hasMoreByFilter, setHasMoreByFilter] = useState<Record<SearchFilter, boolean>>(
-        () => initialCached?.hasMore ?? { all: false, track: false, album: false, playlist: false },
+        () => initialCached?.hasMore ?? { all: false, track: false, album: false, artist: false, playlist: false },
     );
     const [error, setError] = useState("");
     const [isLoading, setIsLoading] = useState(!noSearchServiceSelected && initialCached === null);
@@ -137,7 +139,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             request = searchMusic({
                 query,
                 services: hasConnected ? searchServices : undefined,
-                types: ["track", "album", "playlist"],
+                types: ["track", "album", "artist", "playlist"],
                 limit: PAGE_SIZE,
                 offset: 0,
             }).finally(() => {
@@ -153,19 +155,22 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 }
                 const nextTracks = result.tracks.map(trackFromRead);
                 const nextAlbums = result.albums ?? [];
+                const nextArtists = result.artists ?? [];
                 const nextPlaylists = result.playlists ?? [];
                 const more = Boolean(result.has_more);
-                const nextOffsets: Record<SearchFilter, number> = { all: 0, track: 0, album: 0, playlist: 0 };
+                const nextOffsets: Record<SearchFilter, number> = { all: 0, track: 0, album: 0, artist: 0, playlist: 0 };
                 const nextHasMore: Record<SearchFilter, boolean> = {
                     all: more,
                     track: more && result.tracks.length >= PAGE_SIZE,
                     album: more && nextAlbums.length >= PAGE_SIZE,
+                    artist: more && nextArtists.length >= PAGE_SIZE,
                     playlist: more && nextPlaylists.length >= PAGE_SIZE,
                 };
 
                 setSearchCache(cacheKey, {
                     tracks: nextTracks,
                     albums: nextAlbums,
+                    artists: nextArtists,
                     playlists: nextPlaylists,
                     errors: result.errors,
                     offsets: nextOffsets,
@@ -176,6 +181,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 setError("");
                 setRemoteTracks(nextTracks);
                 setAlbums(nextAlbums);
+                setArtists(nextArtists);
                 setPlaylists(nextPlaylists);
                 setServiceErrors(result.errors);
                 setOffsets(nextOffsets);
@@ -187,9 +193,10 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 }
                 setRemoteTracks([]);
                 setAlbums([]);
+                setArtists([]);
                 setPlaylists([]);
                 setServiceErrors([]);
-                setHasMoreByFilter({ all: false, track: false, album: false, playlist: false });
+                setHasMoreByFilter({ all: false, track: false, album: false, artist: false, playlist: false });
                 setError(err instanceof Error ? err.message : "Не удалось выполнить поиск");
             })
             .finally(() => {
@@ -225,6 +232,9 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             const seenAlbums = new Set(albums.map((a) => `${a.service}:${a.service_id}`));
             const mergedAlbums = [...albums, ...(result.albums ?? []).filter((a) => !seenAlbums.has(`${a.service}:${a.service_id}`))];
 
+            const seenArtists = new Set(artists.map((a) => `${a.service}:${a.service_id}`));
+            const mergedArtists = [...artists, ...(result.artists ?? []).filter((a) => !seenArtists.has(`${a.service}:${a.service_id}`))];
+
             const seenPlaylists = new Set(playlists.map((p) => `${p.service}:${p.service_id}`));
             const mergedPlaylists = [...playlists, ...(result.playlists ?? []).filter((p) => !seenPlaylists.has(`${p.service}:${p.service_id}`))];
 
@@ -234,6 +244,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             setSearchCache(cacheKey, {
                 tracks: mergedTracks,
                 albums: mergedAlbums,
+                artists: mergedArtists,
                 playlists: mergedPlaylists,
                 errors: result.errors,
                 offsets: nextOffsets,
@@ -243,6 +254,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
 
             setRemoteTracks(mergedTracks);
             setAlbums(mergedAlbums);
+            setArtists(mergedArtists);
             setPlaylists(mergedPlaylists);
             setServiceErrors(result.errors);
             setOffsets(nextOffsets);
@@ -315,22 +327,25 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
         );
     }
 
-    const totalCount = tracks.length + albums.length + playlists.length;
+    const totalCount = tracks.length + albums.length + artists.length + playlists.length;
     const counts: Record<SearchFilter, number> = {
         all: totalCount,
         track: tracks.length,
         album: albums.length,
+        artist: artists.length,
         playlist: playlists.length,
     };
 
     const visibleTracks = filter === "all" ? tracks.slice(0, PREVIEW_TRACKS_LIMIT) : tracks;
     const visibleAlbums = filter === "all" ? albums.slice(0, PREVIEW_CARDS_LIMIT) : albums;
+    const visibleArtists = filter === "all" ? artists.slice(0, PREVIEW_CARDS_LIMIT) : artists;
     const visiblePlaylists = filter === "all" ? playlists.slice(0, PREVIEW_CARDS_LIMIT) : playlists;
 
     const showTracks = (filter === "all" || filter === "track") && visibleTracks.length > 0;
     const showAlbums = (filter === "all" || filter === "album") && visibleAlbums.length > 0;
+    const showArtists = (filter === "all" || filter === "artist") && visibleArtists.length > 0;
     const showPlaylists = (filter === "all" || filter === "playlist") && visiblePlaylists.length > 0;
-    const isEmpty = !showAlbums && !showPlaylists && !showTracks;
+    const isEmpty = !showAlbums && !showArtists && !showPlaylists && !showTracks;
     const hasAnyInOtherFilters = isEmpty && totalCount > 0;
 
     return (
@@ -402,6 +417,47 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                             Показать все результаты ({totalCount})
                         </button>
                     )}
+                </div>
+            )}
+
+            {!showLoading && showArtists && (
+                <div className="search-group">
+                    <div className="search-group-header">
+                        <h3 className="search-group-title">Исполнители</h3>
+                        {filter === "all" && artists.length > PREVIEW_CARDS_LIMIT && (
+                            <button type="button" className="link-plain section-link" onClick={() => setFilter("artist")}>
+                                ВСЕ ИСПОЛНИТЕЛИ ({artists.length}) →
+                            </button>
+                        )}
+                    </div>
+                    <div className="artist-grid">
+                        {visibleArtists.map((artist) => {
+                            const avatar = coverUrl(artist.artwork_url || artist.cover);
+                            const badge = SERVICE_CODES[artist.service] ?? artist.service.toUpperCase();
+                            return (
+                                <button
+                                    key={artist.service + ":" + artist.service_id}
+                                    type="button"
+                                    className="artist-card"
+                                    onClick={() => onOpenArtist({
+                                        service: artist.service,
+                                        serviceId: artist.service_id,
+                                        name: artist.name,
+                                    })}
+                                >
+                                    <span className="artist-card-avatar">
+                                        {avatar ? (
+                                            <img src={avatar} alt={artist.name}/>
+                                        ) : (
+                                            <span className="artist-avatar-fallback">{artist.name[0]?.toUpperCase() ?? "?"}</span>
+                                        )}
+                                    </span>
+                                    <span className="artist-card-name">{artist.name}</span>
+                                    <span className="artist-card-service mono">{badge}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
 

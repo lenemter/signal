@@ -1,10 +1,11 @@
-import type { AlbumRead, MusicSearchResponse, PlaylistSearchResult, ServiceError, ServiceId } from "./music/types.ts";
+import type { AlbumRead, ArtistRead, MusicSearchResponse, PlaylistSearchResult, ServiceError, ServiceId } from "./music/types.ts";
 import type { SearchFilter } from "./route.ts";
 import type { Track } from "./types.ts";
 
 export type CachedSearch = {
     tracks: Track[]
     albums: AlbumRead[]
+    artists: ArtistRead[]
     playlists: PlaylistSearchResult[]
     errors: ServiceError[]
     offsets: Record<SearchFilter, number>
