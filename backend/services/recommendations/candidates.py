@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -26,6 +27,16 @@ from services.music.dto import SearchType, Service, TrackDTO
 from services.recommendations.profile import SeedTrack, UserTasteProfile
 
 logger = logging.getLogger(__name__)
+
+_YTM_TO_SPOTIFY_TTL = 1800.0
+_SPOTIFY_RESOLVE_TTL = 3600.0
+_ytm_to_spotify_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
+_spotify_resolve_cache: dict[str, tuple[float, TrackDTO | None]] = {}
+
+
+def clear_recommendation_bridge_caches() -> None:
+    _ytm_to_spotify_cache.clear()
+    _spotify_resolve_cache.clear()
 
 
 class CandidateSource(StrEnum):
@@ -72,6 +83,135 @@ def _active_external_services(user_adapters: dict[Service, BaseMusicAdapter]) ->
     return connected or [Service.YOUTUBE]
 
 
+async def _resolve_track_on_spotify(
+    spotify_adapter: BaseMusicAdapter,
+    artist: str,
+    title: str,
+    semaphore: asyncio.Semaphore,
+) -> TrackDTO | None:
+    cache_key = f"{artist.casefold().strip()}::{title.casefold().strip()}"
+    now = time.monotonic()
+    cached = _spotify_resolve_cache.get(cache_key)
+    if cached and (now - cached[0]) < _SPOTIFY_RESOLVE_TTL:
+        return cached[1]
+
+    query = f"{artist} {title}".strip()
+    if not query:
+        return None
+    async with semaphore:
+        try:
+            res = await asyncio.wait_for(
+                asyncio.to_thread(spotify_adapter.search, query, {SearchType.TRACK}, 1, 0),
+                timeout=8.0,
+            )
+            matched = res.tracks[0] if res.tracks else None
+            if len(_spotify_resolve_cache) >= 1000:
+                _spotify_resolve_cache.clear()
+            _spotify_resolve_cache[cache_key] = (time.monotonic(), matched)
+            return matched
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Spotify resolve failed for %r: %s", query, exc)
+            return None
+
+
+async def _expand_via_ytm_for_spotify(
+    seed: SeedTrack,
+    spotify_adapter: BaseMusicAdapter,
+    *,
+    limit: int = 12,
+) -> list[TrackDTO]:
+    """Use public YouTube Music radio as the similarity graph, then resolve tracks in Spotify."""
+    query = f"{seed.artist} {seed.title}".strip()
+    if not query:
+        return []
+
+    seed_cache_key = f"{seed.service.value}:{seed.service_id or query.casefold()}"
+    now = time.monotonic()
+    cached = _ytm_to_spotify_cache.get(seed_cache_key)
+    if cached and (now - cached[0]) < _YTM_TO_SPOTIFY_TTL:
+        return list(cached[1])[:limit]
+
+    ytm_adapter = aggregator.get_adapter(Service.YOUTUBE)
+    if ytm_adapter is None:
+        return []
+
+    try:
+        ytm_search = await asyncio.wait_for(
+            asyncio.to_thread(ytm_adapter.search, query, {SearchType.TRACK}, 1, 0),
+            timeout=8.0,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("YTM seed lookup failed for %r: %s", query, exc)
+        return []
+
+    if not ytm_search.tracks:
+        return []
+
+    ytm_seed_id = ytm_search.tracks[0].service_id
+    ytm_similar = await aggregator.get_similar_tracks(
+        Service.YOUTUBE,
+        ytm_seed_id,
+        limit=min(limit + 6, 20),
+        adapter=ytm_adapter,
+    )
+    if not ytm_similar:
+        return []
+
+    seed_artist_norm = seed.artist.casefold().strip()
+    seed_title_norm = seed.title.casefold().strip()
+    picked: list[TrackDTO] = []
+    artist_counts: dict[str, int] = {}
+
+    # Prefer diverse artists different from the seed artist first, then allow up to 2 per artist
+    for t in ytm_similar:
+        if t.title.casefold().strip() == seed_title_norm and any(
+            a.casefold().strip() == seed_artist_norm for a in t.artists
+        ):
+            continue
+        primary_artist = (t.artists[0] if t.artists else "").casefold().strip()
+        max_for_artist = 1 if primary_artist == seed_artist_norm else 2
+        if primary_artist and artist_counts.get(primary_artist, 0) >= max_for_artist:
+            continue
+        if primary_artist:
+            artist_counts[primary_artist] = artist_counts.get(primary_artist, 0) + 1
+        picked.append(t)
+        if len(picked) >= min(8, limit):
+            break
+
+    if not picked:
+        return []
+
+    semaphore = asyncio.Semaphore(3)
+    resolved_list = await asyncio.gather(
+        *(
+            _resolve_track_on_spotify(
+                spotify_adapter,
+                t.artists[0] if t.artists else "",
+                t.title,
+                semaphore,
+            )
+            for t in picked
+        ),
+        return_exceptions=True,
+    )
+
+    out: list[TrackDTO] = []
+    seen_ids: set[str] = {seed.service_id} if seed.service == Service.SPOTIFY and seed.service_id else set()
+    for item in resolved_list:
+        if isinstance(item, BaseException) or item is None:
+            continue
+        if item.service_id in seen_ids or not item.is_playable:
+            continue
+        seen_ids.add(item.service_id)
+        out.append(item)
+
+    if out:
+        if len(_ytm_to_spotify_cache) >= 300:
+            _ytm_to_spotify_cache.clear()
+        _ytm_to_spotify_cache[seed_cache_key] = (time.monotonic(), out)
+    return out[:limit]
+
+
 async def _expand_seed_track(
     seed: SeedTrack,
     user_adapters: dict[Service, BaseMusicAdapter],
@@ -102,13 +242,19 @@ async def _expand_seed_track(
         target_id = matched.service_id
 
     dtos: list[TrackDTO] = []
-    if target_service in active_services:
-        dtos = await aggregator.get_similar_tracks(
+    if target_service == Service.SPOTIFY and Service.SPOTIFY in active_services:
+        spotify_adapter = user_adapters.get(Service.SPOTIFY)
+        if spotify_adapter is not None:
+            dtos = await _expand_via_ytm_for_spotify(seed, spotify_adapter, limit=limit)
+    if target_service in active_services and len(dtos) < 3:
+        fallback_dtos = await aggregator.get_similar_tracks(
             target_service,
             target_id,
             limit=limit,
             adapter=user_adapters.get(target_service),
         )
+        seen = {(d.service, d.service_id) for d in dtos}
+        dtos.extend(d for d in fallback_dtos if (d.service, d.service_id) not in seen)
 
     unique_artists = {
         a.casefold().strip()
