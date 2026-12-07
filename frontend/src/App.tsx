@@ -22,16 +22,17 @@ import { AppContext } from "./shared/AppContext.tsx";
 import { dropTrim } from "./shared/player/trims.ts";
 import { usePlaylists } from "./shared/usePlaylists.ts";
 import { homeRoute } from "./shared/route.ts";
-import type { SearchCollectionRef } from "./shared/route.ts";
+import type { SearchCollectionRef, SearchFilter } from "./shared/route.ts";
 import { useOverlayHistory } from "./shared/useOverlayHistory.ts";
 import type { LibraryPlaylist } from "./shared/usePlaylists.ts";
 import { createPlaylist, deletePlaylist, renamePlaylist, subscribeAddToPlaylist } from "./shared/playlists.ts";
 import PlaylistNameModal from "./widgets/PlaylistNameModal.tsx";
 import AddToPlaylistModal from "./widgets/AddToPlaylistModal.tsx";
 import ConfirmModal from "./widgets/ConfirmModal.tsx";
+import TrackEditModal from "./widgets/TrackEditModal.tsx";
 import Toast from "./widgets/Toast.tsx";
 import QueuePanel from "./widgets/QueuePanel.tsx";
-import { confirmAction } from "./shared/confirm.ts";
+import { confirmAction, dismissAllConfirms, getConfirmOpen, subscribeConfirmOpen } from "./shared/confirm.ts";
 import { trackCount } from "./shared/format.ts";
 import { showToast } from "./shared/toast.ts";
 import MobileTabBar from "./widgets/MobileTabBar.tsx";
@@ -69,26 +70,29 @@ function App() {
     const { playlists, serviceErrors, isLoading: isLoadingPlaylists, recentTracks, continuePlaylists, wave, refreshWave, togglePlaylistHidden } = usePlaylists(user, services, files, servicesReady);
     const [nameModal, setNameModal] = useState<NameModal | null>(null);
     const [trackToAdd, setTrackToAdd] = useState<Track | null>(null);
-    const hasDialog = trackToAdd !== null || nameModal !== null;
+    const [editingFile, setEditingFile] = useState<UserFile | null>(null);
+    const [hasConfirm, setHasConfirm] = useState(getConfirmOpen);
+    useEffect(() => subscribeConfirmOpen(setHasConfirm), []);
+    const hasDialog = trackToAdd !== null || nameModal !== null || editingFile !== null || hasConfirm;
     const closeDialogs = useCallback(() => {
         setTrackToAdd(null);
         setNameModal(null);
+        setEditingFile(null);
+        dismissAllConfirms();
     }, []);
     const {
         route,
         navigate,
         isSourcesOpen,
-        setIsSourcesOpen,
         isPlayerExpanded,
         isSheetOpening,
         isSheetClosing,
         queueState,
         isQueueOpen,
-        applyOverlays,
         openOverlay,
         closeOverlay,
     } = useOverlayHistory(isMobile, hasDialog, closeDialogs);
-    const { page, query: searchQuery, playlistId: openPlaylistId, collection: searchCollection = null } = route;
+    const { page, query: searchQuery, searchFilter = "all", playlistId: openPlaylistId, collection: searchCollection = null } = route;
 
     const activeWaveSeed = player.isEndless ? waveSeed : isWaveResumed ? undefined : waveSeed;
 
@@ -185,12 +189,10 @@ function App() {
     function selectMobileTab(tab: MobileTab) {
         if (tab === "sources") {
             if (!isSourcesOpen) {
-                applyOverlays({});
                 openOverlay("sources");
             }
             return;
         }
-        applyOverlays({});
         navigate({ page: tab, playlistId: null, query: "" });
     }
 
@@ -203,11 +205,15 @@ function App() {
     }
 
     function setSearchQuery(query: string) {
-        navigate({ ...route, query, collection: null });
+        navigate({ ...route, query, searchFilter: "all", collection: null });
+    }
+
+    function setSearchFilter(filter: SearchFilter) {
+        navigate({ ...route, searchFilter: filter, collection: null });
     }
 
     function openSearchCollection(collection: SearchCollectionRef | null) {
-        navigate({ page: "search", playlistId: null, query: searchQuery, collection });
+        navigate({ ...route, page: route.page === "library" ? "library" : "search", collection });
     }
 
     async function handleNameSubmit(name: string) {
@@ -395,7 +401,6 @@ function App() {
                           onLogout={handleLogout}
                           onSearch={(query) => {
                               if (query !== "") {
-                                  setIsSourcesOpen(false);
                                   setSearchQuery(query);
                               }
                           }}
@@ -414,6 +419,7 @@ function App() {
                       onRenamePlaylist={(playlist) => setNameModal({ mode: "rename", playlist })}
                       onDeletePlaylist={handleDeletePlaylist}
                       onTogglePlaylistHidden={togglePlaylistHidden}
+                      onEditFile={setEditingFile}
                   />
               ) : (
               <MainPage
@@ -421,6 +427,8 @@ function App() {
                   recentTracks={recentTracks}
                   continuePlaylists={continuePlaylists}
                   searchQuery={searchQuery}
+                  searchFilter={searchFilter}
+                  onSearchFilterChange={setSearchFilter}
                   searchCollection={searchCollection}
                   onOpenSearchCollection={openSearchCollection}
                   onOpenPlaylist={openPlaylist}
@@ -470,6 +478,14 @@ function App() {
 
           <ConfirmModal/>
           <Toast/>
+
+          {editingFile && (
+              <TrackEditModal
+                  file={editingFile}
+                  onSaved={(updated) => setFiles((list) => list.map((item) => (item.id === updated.id ? updated : item)))}
+                  onClose={() => setEditingFile(null)}
+              />
+          )}
 
           {nameModal && (
               <PlaylistNameModal

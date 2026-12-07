@@ -6,7 +6,7 @@ import OwnMusic from "../widgets/OwnMusic.tsx";
 import SearchResults from "../widgets/SearchResults.tsx";
 import type { Track } from "../shared/types.ts";
 import type { DailyWave, LibraryPlaylist } from "../shared/usePlaylists.ts";
-import type { SearchCollectionRef } from "../shared/route.ts";
+import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import { trackFromFile } from "../shared/music/convert.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
 
@@ -15,6 +15,8 @@ type MainPageProps = {
     recentTracks: Track[]
     continuePlaylists: LibraryPlaylist[]
     searchQuery: string
+    searchFilter?: SearchFilter
+    onSearchFilterChange?: (filter: SearchFilter) => void
     searchCollection?: SearchCollectionRef | null
     onOpenSearchCollection?: (collection: SearchCollectionRef | null) => void
     onOpenPlaylist: (id: string) => void
@@ -23,7 +25,7 @@ type MainPageProps = {
     onOpenLibrary: () => void
 }
 
-function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, searchCollection = null, onOpenSearchCollection, onOpenPlaylist, onPlayWave, onRemoveRecent, onOpenLibrary }: MainPageProps) {
+function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, searchFilter = "all", onSearchFilterChange, searchCollection = null, onOpenSearchCollection, onOpenPlaylist, onPlayWave, onRemoveRecent, onOpenLibrary }: MainPageProps) {
     const {
         user,
         services,
@@ -45,10 +47,12 @@ function MainPage({ wave, recentTracks, continuePlaylists, searchQuery, searchCo
     if (searchQuery !== "") {
         return (
             <main className="main">
-                <Header key={searchQuery} user={user} services={services} searchQuery={searchQuery} onLogout={onLogout} onSearch={onSearch} onServicesChange={onServicesChange}/>
+                <Header user={user} services={services} searchQuery={searchQuery} onLogout={onLogout} onSearch={onSearch} onServicesChange={onServicesChange}/>
                 <SearchResults
                     key={searchQuery + "|" + enabledKey}
                     query={searchQuery}
+                    filter={searchFilter}
+                    onFilterChange={onSearchFilterChange}
                     selectedCollectionRef={searchCollection}
                     onSelectCollection={(col) => onOpenSearchCollection?.(col)}
                     currentTrack={currentTrack}

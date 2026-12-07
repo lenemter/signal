@@ -13,12 +13,14 @@ import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from ".
 import { showToast } from "../shared/toast.ts";
 import type { AlbumRead, MusicSearchResponse, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
-import type { SearchCollectionRef } from "../shared/route.ts";
+import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import type { Service, Track, UserFile } from "../shared/types.ts";
 import PlayIcon from "../shared/icons/play.svg?react";
 
 type SearchResultsProps = {
     query: string
+    filter?: SearchFilter
+    onFilterChange?: (filter: SearchFilter) => void
     selectedCollectionRef?: SearchCollectionRef | null
     onSelectCollection?: (collection: SearchCollectionRef | null) => void
     currentTrack: Track
@@ -29,8 +31,6 @@ type SearchResultsProps = {
     onClose: () => void
     onOpenSources: () => void
 }
-
-type SearchFilter = "all" | "track" | "album" | "playlist";
 
 type CachedSearch = {
     tracks: Track[]
@@ -131,7 +131,7 @@ function playlistToLibraryPlaylist(playlist: PlaylistSearchResult): LibraryPlayl
     };
 }
 
-function SearchResults({ query, selectedCollectionRef = null, onSelectCollection, currentTrack, services, searchServices, files, onPlay, onClose, onOpenSources }: SearchResultsProps) {
+function SearchResults({ query, filter: filterProp, onFilterChange, selectedCollectionRef = null, onSelectCollection, currentTrack, services, searchServices, files, onPlay, onClose, onOpenSources }: SearchResultsProps) {
     const { servicesReady } = useAppContext();
     const hasLinked = services.some((service) => service.linked);
     const hasConnected = services.some((service) => service.online);
@@ -139,7 +139,9 @@ function SearchResults({ query, selectedCollectionRef = null, onSelectCollection
     const cacheKey = getCacheKey(query, hasConnected, searchServices);
     const initialCached = !servicesReady || noSearchServiceSelected ? null : getFreshCache(cacheKey);
 
-    const [filter, setFilter] = useState<SearchFilter>("all");
+    const [localFilter, setLocalFilter] = useState<SearchFilter>("all");
+    const filter = filterProp ?? localFilter;
+    const setFilter = onFilterChange ?? setLocalFilter;
     const [remoteTracks, setRemoteTracks] = useState<Track[]>(() => initialCached?.tracks ?? []);
     const [albums, setAlbums] = useState<AlbumRead[]>(() => initialCached?.albums ?? []);
     const [playlists, setPlaylists] = useState<PlaylistSearchResult[]>(() => initialCached?.playlists ?? []);

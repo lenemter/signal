@@ -1,10 +1,16 @@
+import type { MouseEvent } from "react";
 import Logo from "../entities/logo.tsx";
 import PlaylistCover from "../entities/PlaylistCover.tsx";
+import { routeToHash } from "../shared/route.ts";
 import type { Service } from "../shared/types.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import HomeIcon from "../shared/icons/home.svg?react";
 import LibraryIcon from "../shared/icons/library.svg?react";
 import PlusIcon from "../shared/icons/plus.svg?react";
+
+function isPlainClick(event: MouseEvent) {
+    return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
 
 type NavbarProps = {
     playlists: LibraryPlaylist[]
@@ -27,15 +33,25 @@ function Navbar({ playlists, activePlaylistId, onOpenPlaylist, onCreatePlaylist,
             <div className="nav-group">
                 <a
                     className={page === "home" ? "nav-link active" : "nav-link"}
-                    href="#"
-                    onClick={(event) => { event.preventDefault(); onNavigate("home"); }}
+                    href="#/"
+                    onClick={(event) => {
+                        if (isPlainClick(event)) {
+                            event.preventDefault();
+                            onNavigate("home");
+                        }
+                    }}
                 >
                     <HomeIcon/>Главная
                 </a>
                 <a
                     className={page === "library" && activePlaylistId === null ? "nav-link active" : "nav-link"}
-                    href="#"
-                    onClick={(event) => { event.preventDefault(); onNavigate("library"); }}
+                    href="#/library"
+                    onClick={(event) => {
+                        if (isPlainClick(event)) {
+                            event.preventDefault();
+                            onNavigate("library");
+                        }
+                    }}
                 >
                     <LibraryIcon/>Медиатека
                 </a>
@@ -52,9 +68,14 @@ function Navbar({ playlists, activePlaylistId, onOpenPlaylist, onCreatePlaylist,
                         <a
                             key={playlist.id}
                             className={["nav-link", playlist.id === activePlaylistId ? "active" : "", playlist.unavailable ? "unavailable" : ""].filter(Boolean).join(" ")}
-                            href="#"
+                            href={routeToHash({ page: "library", playlistId: playlist.id, query: "" })}
                             title={playlist.subtitle}
-                            onClick={(event) => { event.preventDefault(); onOpenPlaylist(playlist.id); }}
+                            onClick={(event) => {
+                                if (isPlainClick(event)) {
+                                    event.preventDefault();
+                                    onOpenPlaylist(playlist.id);
+                                }
+                            }}
                         >
                             <PlaylistCover key={playlist.id + (playlist.cover ?? "")} playlist={playlist} size="small"/>
                             <span className="nav-playlist-name">{playlist.name}</span>

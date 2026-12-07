@@ -24,6 +24,9 @@ export type ConfirmRequest = ConfirmOptions & {
 const REMEMBER_PREFIX = "signal-skip-confirm:";
 
 const listeners = new Set<(request: ConfirmRequest) => void>();
+const dismissListeners = new Set<() => void>();
+const openStateListeners = new Set<(isOpen: boolean) => void>();
+let isConfirmOpen = false;
 let lastId = 0;
 
 export function subscribeConfirm(listener: (request: ConfirmRequest) => void) {
@@ -31,6 +34,36 @@ export function subscribeConfirm(listener: (request: ConfirmRequest) => void) {
     return () => {
         listeners.delete(listener);
     };
+}
+
+export function subscribeDismissConfirm(listener: () => void) {
+    dismissListeners.add(listener);
+    return () => {
+        dismissListeners.delete(listener);
+    };
+}
+
+export function dismissAllConfirms() {
+    dismissListeners.forEach((listener) => listener());
+}
+
+export function setConfirmOpen(open: boolean) {
+    if (isConfirmOpen === open) {
+        return;
+    }
+    isConfirmOpen = open;
+    openStateListeners.forEach((listener) => listener(open));
+}
+
+export function subscribeConfirmOpen(listener: (isOpen: boolean) => void) {
+    openStateListeners.add(listener);
+    return () => {
+        openStateListeners.delete(listener);
+    };
+}
+
+export function getConfirmOpen() {
+    return isConfirmOpen;
 }
 
 function isSkipped(key: string) {
