@@ -348,6 +348,36 @@ export async function fetchServiceAlbum(service: string, serviceId: string): Pro
     return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}`);
 }
 
+export async function fetchMyAlbums(): Promise<AlbumRead[]> {
+    return requestJson("/api/music/me/albums");
+}
+
+export async function saveAlbumToLibrary(
+    service: string,
+    serviceId: string,
+    meta?: {
+        title?: string
+        subtitle?: string
+        artist?: string | null
+        year?: number | null
+        cover?: string | null
+        tracks_count?: number | null
+        external_url?: string | null
+    },
+): Promise<AlbumRead> {
+    return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}/library`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(meta ?? {}),
+    });
+}
+
+export async function removeAlbumFromLibrary(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}/library`, {
+        method: "DELETE",
+    });
+}
+
 export async function hideServicePlaylist(service: string, serviceId: string): Promise<void> {
     await requestJson(`/api/music/playlists/${service}/${encodeURIComponent(serviceId)}/hide`, { method: "POST" });
 }

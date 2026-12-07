@@ -9,6 +9,8 @@ import { coverUrl } from "../shared/coverTemplates.ts";
 import { trackCount } from "../shared/format.ts";
 import { trackFromFile, trackFromRead } from "../shared/music/convert.ts";
 import { getServiceName } from "../shared/music/services.ts";
+import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from "../shared/savedAlbums.ts";
+import { showToast } from "../shared/toast.ts";
 import type { AlbumRead, MusicSearchResponse, PlaylistSearchResult, SearchType, ServiceError, ServiceId } from "../shared/music/types.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { SearchCollectionRef } from "../shared/route.ts";
@@ -151,6 +153,7 @@ function SearchResults({ query, selectedCollectionRef = null, onSelectCollection
     const [error, setError] = useState("");
     const [isLoading, setIsLoading] = useState(!noSearchServiceSelected && initialCached === null);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
+    const savedAlbums = useSavedAlbums();
     const showLoading = !servicesReady || (isLoading && !noSearchServiceSelected);
 
     const ownTracks = useMemo(() => {
@@ -480,27 +483,56 @@ function SearchResults({ query, selectedCollectionRef = null, onSelectCollection
                         {visibleAlbums.map((album) => {
                             const card = albumToLibraryPlaylist(album);
                             const badge = SERVICE_CODES[album.service] ?? album.service.toUpperCase();
+                            const saved = isAlbumSaved(savedAlbums, album.service, album.service_id);
                             return (
-                                <button
-                                    key={card.id}
-                                    type="button"
-                                    className="playlist-card search-card"
-                                    onClick={() => onSelectCollection?.({
-                                        kind: "album",
-                                        service: album.service,
-                                        serviceId: album.service_id,
-                                    })}
-                                >
-                                    <div className="search-card-cover">
-                                        <PlaylistCover playlist={card} size="card"/>
-                                        <span className="tag search-card-badge">{badge}</span>
-                                        <span className="search-card-play" aria-hidden="true">
-                                            <PlayIcon width={18} height={18}/>
-                                        </span>
-                                    </div>
-                                    <span className="playlist-card-title">{card.name}</span>
-                                    <span className="playlist-card-subtitle">{card.subtitle}</span>
-                                </button>
+                                <div key={card.id} className="search-card-wrap">
+                                    <button
+                                        type="button"
+                                        className="playlist-card search-card"
+                                        onClick={() => onSelectCollection?.({
+                                            kind: "album",
+                                            service: album.service,
+                                            serviceId: album.service_id,
+                                        })}
+                                    >
+                                        <div className="search-card-cover">
+                                            <PlaylistCover playlist={card} size="card"/>
+                                            <span className="tag search-card-badge">{badge}</span>
+                                            <span className="search-card-play" aria-hidden="true">
+                                                <PlayIcon width={18} height={18}/>
+                                            </span>
+                                        </div>
+                                        <span className="playlist-card-title">{card.name}</span>
+                                        <span className="playlist-card-subtitle">{card.subtitle}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={saved ? "search-card-save saved" : "search-card-save"}
+                                        title={saved ? "Убрать альбом из медиатеки" : "Добавить альбом в медиатеку"}
+                                        aria-label={saved ? "Убрать «" + album.title + "» из медиатеки" : "Добавить «" + album.title + "» в медиатеку"}
+                                        onClick={() => {
+                                            const action = saved
+                                                ? removeSavedAlbum(album.service, album.service_id)
+                                                    .then(() => showToast("Альбом убран из медиатеки"))
+                                                : addSavedAlbum({
+                                                    service: album.service,
+                                                    service_id: album.service_id,
+                                                    title: album.title,
+                                                    subtitle: album.subtitle,
+                                                    artist: album.artist,
+                                                    year: album.year,
+                                                    cover: album.cover || album.artwork_url || null,
+                                                    tracks_count: album.tracks_count,
+                                                    external_url: album.external_url,
+                                                }).then(() => showToast("Альбом добавлен в медиатеку"));
+                                            action.catch((err) => {
+                                                showToast(err instanceof Error ? err.message : "Не удалось обновить медиатеку");
+                                            });
+                                        }}
+                                    >
+                                        {saved ? "✓" : "+"}
+                                    </button>
+                                </div>
                             );
                         })}
                     </div>

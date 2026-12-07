@@ -251,6 +251,19 @@ class MusicAggregator:
             return []
         return await asyncio.to_thread(adapter.get_user_playlists, account_id=account_id, limit=limit)
 
+    async def get_user_albums(
+        self,
+        service: Service,
+        token: str | None = None,
+        extra_data: str | None = None,
+        account_id: str | None = None,
+        limit: int = 50,
+    ) -> list[AlbumDTO]:
+        adapter = self.create_user_adapter(service, token=token, extra_data=extra_data)
+        if not adapter:
+            return []
+        return await asyncio.to_thread(adapter.get_user_albums, account_id=account_id, limit=limit)
+
     async def get_user_favorites(
         self,
         service: Service,

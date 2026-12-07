@@ -60,6 +60,16 @@ class AlbumRead(BaseModel):
     tracks: list[TrackRead] | None = None
 
 
+class SaveAlbumRequest(BaseModel):
+    title: str | None = None
+    subtitle: str | None = None
+    artist: str | None = None
+    year: int | None = None
+    cover: str | None = None
+    tracks_count: int | None = None
+    external_url: str | None = None
+
+
 class ArtistRead(BaseModel):
     service: str
     service_id: str

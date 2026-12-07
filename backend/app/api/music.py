@@ -28,7 +28,11 @@ from app.core.tracks import (
 )
 from app.database import get_db
 from app.models.like import UserLike, UserServiceFavorite, UserServiceFavoriteSync
-from app.models.playlist import HiddenServicePlaylist
+from app.models.playlist import (
+    HiddenServicePlaylist,
+    UserSavedAlbum,
+    UserServiceAlbumSync,
+)
 from app.models.service_account import UserServiceAccount
 from app.models.user import User
 from app.schemas.common import (
@@ -47,6 +51,7 @@ from app.schemas.music import (
     MyPlaylistsResponse,
     PlaybackInfo,
     PlaylistRead,
+    SaveAlbumRequest,
     ServiceErrorRead,
     TrackRead,
 )
@@ -1116,4 +1121,266 @@ async def unhide_service_playlist(
     existing = res.first()
     if existing:
         await db.delete(existing)
+        await db.commit()
+
+
+def _saved_album_to_read(saved: UserSavedAlbum) -> AlbumRead:
+    album_key = f"{saved.service.value}:{saved.service_id}"
+    return AlbumRead(
+        id=stable_numeric_id(album_key),
+        service=saved.service.value,
+        service_id=saved.service_id,
+        title=saved.title,
+        subtitle=saved.subtitle,
+        artist=saved.artist,
+        year=saved.year,
+        cover=saved.cover or "",
+        artwork_url=saved.cover,
+        external_url=saved.external_url,
+        tracks_count=saved.tracks_count,
+        tracks=None,
+    )
+
+
+async def _sync_user_service_albums(
+    db: AsyncSession,
+    user_id: int,
+) -> None:
+    """Sync saved albums from connected external services into local DB with TTL."""
+    stmt = select(UserServiceAccount).where(
+        UserServiceAccount.user_id == user_id,
+        UserServiceAccount.is_active == True,
+    )
+    res = await db.exec(stmt)
+    accounts = [decrypt_service_account(acc) for acc in res.all()]
+    if not accounts:
+        return
+
+    sync_stmt = select(UserServiceAlbumSync).where(
+        UserServiceAlbumSync.user_id == user_id,
+    )
+    sync_rows = {
+        row.service: row for row in (await db.exec(sync_stmt)).all()
+    }
+    now_dt = datetime.now(UTC)
+
+    for acc in accounts:
+        sync_row = sync_rows.get(acc.service)
+        is_fresh = False
+        if sync_row is not None:
+            synced_at = sync_row.synced_at
+            if synced_at.tzinfo is None:
+                synced_at = synced_at.replace(tzinfo=UTC)
+            is_fresh = (now_dt - synced_at).total_seconds() < _LIBRARY_CACHE_TTL
+
+        if is_fresh:
+            continue
+
+        try:
+            remote_albums = await asyncio.wait_for(
+                aggregator.get_user_albums(
+                    service=acc.service,
+                    token=acc.token,
+                    extra_data=acc.extra_data,
+                    account_id=acc.account_id,
+                    limit=100,
+                ),
+                timeout=aggregator.REQUEST_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "%s albums sync failed, using local copy: %s", acc.service.value, exc
+            )
+            continue
+
+        existing_rows = list(
+            (
+                await db.exec(
+                    select(UserSavedAlbum).where(
+                        UserSavedAlbum.user_id == user_id,
+                        UserSavedAlbum.service == acc.service,
+                    )
+                )
+            ).all()
+        )
+        by_sid = {r.service_id: r for r in existing_rows}
+
+        for alb_dto in remote_albums:
+            a_dict = alb_dto.to_frontend_dict()
+            sid = str(a_dict["service_id"])
+            cover_val = a_dict.get("artwork_url") or a_dict.get("cover") or None
+            if sid in by_sid:
+                row = by_sid[sid]
+                row.title = a_dict["title"]
+                row.subtitle = a_dict["subtitle"]
+                row.artist = a_dict.get("artist")
+                row.year = a_dict.get("year")
+                row.cover = cover_val
+                row.tracks_count = a_dict.get("tracks_count") or 0
+                row.external_url = a_dict.get("external_url")
+                row.from_service = True
+                db.add(row)
+            else:
+                db.add(
+                    UserSavedAlbum(
+                        user_id=user_id,
+                        service=acc.service,
+                        service_id=sid,
+                        title=a_dict["title"],
+                        subtitle=a_dict["subtitle"],
+                        artist=a_dict.get("artist"),
+                        year=a_dict.get("year"),
+                        cover=cover_val,
+                        tracks_count=a_dict.get("tracks_count") or 0,
+                        external_url=a_dict.get("external_url"),
+                        from_service=True,
+                        removed=False,
+                    )
+                )
+
+        if sync_row is None:
+            db.add(
+                UserServiceAlbumSync(
+                    user_id=user_id,
+                    service=acc.service,
+                    synced_at=now_dt,
+                )
+            )
+        else:
+            sync_row.synced_at = now_dt
+            db.add(sync_row)
+
+        await db.commit()
+
+
+@router.get("/me/albums", response_model=list[AlbumRead])
+async def get_my_albums(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[AlbumRead]:
+    """Retrieve albums saved in the user's library (synced from services + manually added)."""
+    if current_user.id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    await _sync_user_service_albums(db, current_user.id)
+    stmt = (
+        select(UserSavedAlbum)
+        .where(
+            UserSavedAlbum.user_id == current_user.id,
+            UserSavedAlbum.removed == False,
+        )
+        .order_by(UserSavedAlbum.created_at.desc(), UserSavedAlbum.id.desc())  # type: ignore[attr-defined,union-attr]
+    )
+    res = await db.exec(stmt)
+    return [_saved_album_to_read(item) for item in res.all()]
+
+
+@router.put("/albums/{service}/{service_id}/library", response_model=AlbumRead)
+async def save_album_to_library(
+    service: ServiceName,
+    service_id: ServiceId,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    body: SaveAlbumRequest | None = None,
+) -> AlbumRead:
+    """Save an album to the user's library."""
+    if current_user.id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+
+    title = (body.title or "").strip() if body and body.title else ""
+    subtitle = body.subtitle if body else None
+    artist = body.artist if body else None
+    year = body.year if body else None
+    cover = body.cover if body else None
+    tracks_count = body.tracks_count if body else None
+    external_url = body.external_url if body else None
+
+    if not title:
+        user_adapter = await get_user_adapter(db, current_user, service)
+        alb_dto = await aggregator.get_album(service, service_id, adapter=user_adapter)
+        if not alb_dto:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Album '{service_id}' on service '{service}' not found",
+            )
+        a_dict = alb_dto.to_frontend_dict()
+        title = a_dict["title"]
+        subtitle = subtitle or a_dict["subtitle"]
+        artist = artist or a_dict.get("artist")
+        year = year or a_dict.get("year")
+        cover = cover or a_dict.get("artwork_url") or a_dict.get("cover") or None
+        tracks_count = tracks_count if tracks_count is not None else a_dict.get("tracks_count", 0)
+        external_url = external_url or a_dict.get("external_url")
+
+    final_subtitle = subtitle or (f"{artist} · альбом" if artist else "Альбом")
+
+    stmt = select(UserSavedAlbum).where(
+        UserSavedAlbum.user_id == current_user.id,
+        UserSavedAlbum.service == service,
+        UserSavedAlbum.service_id == service_id,
+    )
+    res = await db.exec(stmt)
+    existing = res.first()
+    if existing:
+        existing.title = title
+        existing.subtitle = final_subtitle
+        existing.artist = artist
+        existing.year = year
+        existing.cover = cover
+        existing.tracks_count = tracks_count or 0
+        existing.external_url = external_url
+        existing.removed = False
+        db.add(existing)
+        await db.commit()
+        await db.refresh(existing)
+        return _saved_album_to_read(existing)
+
+    saved = UserSavedAlbum(
+        user_id=current_user.id,
+        service=service,
+        service_id=service_id,
+        title=title,
+        subtitle=final_subtitle,
+        artist=artist,
+        year=year,
+        cover=cover,
+        tracks_count=tracks_count or 0,
+        external_url=external_url,
+    )
+    db.add(saved)
+    await db.commit()
+    await db.refresh(saved)
+    return _saved_album_to_read(saved)
+
+
+@router.delete(
+    "/albums/{service}/{service_id}/library", status_code=status.HTTP_204_NO_CONTENT
+)
+async def remove_album_from_library(
+    service: ServiceName,
+    service_id: ServiceId,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Remove an album from the user's library."""
+    if current_user.id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    stmt = select(UserSavedAlbum).where(
+        UserSavedAlbum.user_id == current_user.id,
+        UserSavedAlbum.service == service,
+        UserSavedAlbum.service_id == service_id,
+    )
+    res = await db.exec(stmt)
+    existing = res.first()
+    if existing:
+        if existing.from_service:
+            existing.removed = True
+            db.add(existing)
+        else:
+            await db.delete(existing)
         await db.commit()

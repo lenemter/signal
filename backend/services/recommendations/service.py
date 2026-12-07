@@ -116,7 +116,20 @@ async def get_daily_wave(
                 updated_at=current_time,
             )
         )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = (
+            await db.exec(select(UserWaveCache).where(UserWaveCache.user_id == user.id))
+        ).first()
+        if existing:
+            existing.wave_date = today_iso
+            existing.seed = effective_seed
+            existing.tracks_json = serialized
+            existing.updated_at = current_time
+            db.add(existing)
+            await db.commit()
 
     total_duration = sum(max(0, t.duration) for t in tracks)
     return WaveResponse(

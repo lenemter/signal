@@ -1525,6 +1525,59 @@ body {
   backdrop-filter: blur(6px);
 }
 
+.search-card-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.search-card-wrap > .search-card {
+  width: 100%;
+}
+
+.search-card-save {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .24);
+  background-color: rgba(18, 19, 15, .82);
+  color: var(--text);
+  font-family: 'IBMPlexMono-Medium', monospace;
+  font-size: 16px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .2s, background-color .2s, border-color .2s, color .2s;
+  backdrop-filter: blur(6px);
+}
+
+.search-card-wrap:hover .search-card-save,
+.search-card-save:focus-visible,
+.search-card-save.saved {
+  opacity: 1;
+}
+
+.search-card-save:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.search-card-save.saved {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--black);
+}
+
+@media (hover: none) {
+  .search-card-save {
+    opacity: 1;
+  }
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;

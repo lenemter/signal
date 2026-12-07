@@ -9,6 +9,7 @@ import { markPlaylistPlayed } from "../shared/history.ts";
 import { getTrackKey } from "../shared/favorites.ts";
 import { formatLongTime, trackCount } from "../shared/format.ts";
 import { getServiceName } from "../shared/music/services.ts";
+import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from "../shared/savedAlbums.ts";
 import { showToast } from "../shared/toast.ts";
 import { useVirtualWindow } from "../shared/useVirtualWindow.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
@@ -47,7 +48,17 @@ function PlaylistView(props: PlaylistViewProps) {
     const onPlayProp = props.onPlay;
 
     const [loadedTracks, setLoadedTracks] = useState<Track[] | null>(null);
-    const [loadedMeta, setLoadedMeta] = useState<{ name?: string; cover?: string; externalUrl?: string; tracksCount?: number } | null>(null);
+    const [loadedMeta, setLoadedMeta] = useState<{
+        name?: string
+        subtitle?: string
+        artist?: string | null
+        year?: number | null
+        cover?: string
+        externalUrl?: string
+        tracksCount?: number
+    } | null>(null);
+    const [isSavingAlbum, setIsSavingAlbum] = useState(false);
+    const savedAlbums = useSavedAlbums();
     const needsLoading = playlist.tracks === null && !playlist.unavailable;
     const [isLoading, setIsLoading] = useState(needsLoading);
     const [error, setError] = useState("");
@@ -70,6 +81,9 @@ function PlaylistView(props: PlaylistViewProps) {
                     setLoadedTracks((data.tracks ?? []).map(trackFromRead));
                     setLoadedMeta({
                         name: "title" in data ? data.title : data.name,
+                        subtitle: "subtitle" in data ? data.subtitle : undefined,
+                        artist: "artist" in data ? data.artist : undefined,
+                        year: "year" in data ? data.year : undefined,
                         cover: data.cover || data.artwork_url || undefined,
                         externalUrl: data.external_url ?? undefined,
                         tracksCount: data.tracks_count ?? undefined,
@@ -151,6 +165,38 @@ function PlaylistView(props: PlaylistViewProps) {
         };
     }, [playlist, loadedMeta]);
 
+    const albumSaved = isAlbum && isAlbumSaved(savedAlbums, service, serviceId);
+
+    const handleToggleSaveAlbum = async () => {
+        if (!isAlbum || !service || !serviceId || isSavingAlbum) {
+            return;
+        }
+        setIsSavingAlbum(true);
+        try {
+            if (albumSaved) {
+                await removeSavedAlbum(service, serviceId);
+                showToast("Альбом убран из медиатеки");
+            } else {
+                await addSavedAlbum({
+                    service,
+                    service_id: serviceId,
+                    title: displayPlaylist.name || loadedMeta?.name || "Альбом",
+                    subtitle: loadedMeta?.subtitle || displayPlaylist.subtitle,
+                    artist: loadedMeta?.artist,
+                    year: loadedMeta?.year,
+                    cover: displayPlaylist.cover ?? null,
+                    tracks_count: tracks.length || loadedMeta?.tracksCount || displayPlaylist.tracksCount,
+                    external_url: displayPlaylist.externalUrl ?? null,
+                });
+                showToast("Альбом добавлен в медиатеку");
+            }
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : "Не удалось обновить медиатеку");
+        } finally {
+            setIsSavingAlbum(false);
+        }
+    };
+
     return (
         <section className="section library">
             <button className="link-plain section-link playlist-back" onClick={onBack}>{backLabel}</button>
@@ -176,6 +222,16 @@ function PlaylistView(props: PlaylistViewProps) {
                             <button className="button accent" disabled={playable.length === 0} onClick={() => onPlay(playable[0], playable)}>
                                 <PlayIcon width={18} height={18}/>
                                 Слушать
+                            </button>
+                        )}
+                        {displayPlaylist.kind === "album" && (
+                            <button
+                                type="button"
+                                className={albumSaved ? "button outline-light small active" : "button outline-light small"}
+                                disabled={isSavingAlbum}
+                                onClick={handleToggleSaveAlbum}
+                            >
+                                {albumSaved ? "В медиатеке ✓" : "+ В медиатеку"}
                             </button>
                         )}
                         {displayPlaylist.kind === "user" && (

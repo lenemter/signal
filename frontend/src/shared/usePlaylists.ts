@@ -5,6 +5,11 @@ import { syncLikes } from "./likesSync.ts";
 import { clearLikedCache, getTrackKey, selectLikedTracks, useLikesState } from "./favorites.ts";
 import { clearUserPlaylistsCache, syncUserPlaylists, useUserPlaylists } from "./playlists.ts";
 import { clearHistoryCache, syncHistory, useHistoryTracks, usePlaylistPlays } from "./history.ts";
+import {
+    clearSavedAlbumsCache,
+    syncSavedAlbums,
+    useSavedAlbums,
+} from "./savedAlbums.ts";
 import { clearTrimsCache, syncTrims } from "./player/trims.ts";
 import { seededShuffle } from "./waveStream.ts";
 import { trackFromFile, trackFromRead } from "./music/convert.ts";
@@ -87,6 +92,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
     const email = user?.email;
     const likesState = useLikesState();
     const userPlaylists = useUserPlaylists();
+    const savedAlbums = useSavedAlbums();
     const historyTracks = useHistoryTracks();
     const playlistPlays = usePlaylistPlays();
     const [servicePlaylists, setServicePlaylists] = useState<PlaylistRead[]>([]);
@@ -116,6 +122,14 @@ export function usePlaylists(user: User | null, services: Service[], files: User
             clearUserPlaylistsCache();
         }
     }, [email]);
+
+    useEffect(() => {
+        if (email) {
+            syncSavedAlbums();
+        } else {
+            clearSavedAlbumsCache();
+        }
+    }, [email, onlineKey]);
 
     useEffect(() => {
         if (email) {
@@ -262,8 +276,28 @@ export function usePlaylists(user: User | null, services: Service[], files: User
             });
         }
 
+        for (const album of savedAlbums) {
+            const serviceName = getServiceName(album.service);
+            const count = album.tracks_count ?? 0;
+            const subtitleParts = [album.artist || "Альбом", serviceName, count > 0 ? trackCount(count) : null];
+            result.push({
+                id: "album:" + album.service + ":" + album.service_id,
+                kind: "album",
+                name: album.title,
+                subtitle: subtitleParts.filter(Boolean).join(" · "),
+                tracks: null,
+                tracksCount: count,
+                duration: 0,
+                cover: coverUrl(album.cover) ?? album.artwork_url ?? undefined,
+                covers: [],
+                service: album.service,
+                serviceId: album.service_id,
+                externalUrl: album.external_url ?? undefined,
+            });
+        }
+
         return result;
-    }, [likedTracks, likedKeys, userPlaylists, files, activeServicePlaylists, offline]);
+    }, [likedTracks, likedKeys, userPlaylists, savedAlbums, files, activeServicePlaylists, offline]);
 
     const recentTracks = useMemo(() => {
         return resolveTracks(historyTracks, files, offline, likedKeys).slice(0, RECENT_COUNT);
@@ -302,7 +336,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         };
     }, [remoteWave, localWave, files, offline, likedKeys]);
 
-    async function togglePlaylistHidden(service: ServiceId, serviceId: string, hidden: boolean) {
+    const togglePlaylistHidden = useCallback(async (service: ServiceId, serviceId: string, hidden: boolean) => {
         const update = (value: boolean) => {
             setServicePlaylists((prev) =>
                 prev.map((item) =>
@@ -323,7 +357,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
             update(!hidden);
             throw err;
         }
-    }
+    }, []);
 
     return {
         playlists,
