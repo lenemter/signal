@@ -548,6 +548,7 @@ function App() {
                   wave={wave}
                   recentTracks={recentTracks}
                   continuePlaylists={continuePlaylists}
+                  isLoadingContinue={Boolean(user) && (!servicesReady || isLoadingPlaylists)}
                   searchQuery={searchQuery}
                   searchFilter={searchFilter}
                   onSearchFilterChange={setSearchFilter}

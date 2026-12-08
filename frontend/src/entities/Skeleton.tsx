@@ -77,8 +77,8 @@ export function PlaylistCardSkeleton({ index = 0 }: { index?: number }) {
     return (
         <div className="playlist-card playlist-card-skeleton" aria-hidden="true">
             <Skeleton className="playlist-cover card"/>
-            <Skeleton width={title} height={16}/>
-            <Skeleton width={subtitle} height={12}/>
+            <Skeleton width={title} height={22}/>
+            <Skeleton width={subtitle} height={19}/>
         </div>
     )
 }
