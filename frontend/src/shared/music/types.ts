@@ -232,11 +232,7 @@ export type RecommendationFeedbackResponse = {
 
 export type WaveResponse = {
     seed: string
-    date: string
-    title: string
-    description: string
     tracks: TrackRead[]
-    duration: number
     cached: boolean
 }
 
