@@ -65,6 +65,8 @@ const SIZED_SPOTIFY_ALBUM_IMAGE = /^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)
 
 const SIZED_SPOTIFY_ARTIST_IMAGE = /^(https:\/\/i\.scdn\.co\/image\/ab6761610000)(?:e5eb|5174|f178)([0-9a-f]+)$/i;
 
+const SIZED_YT_IMAGE = /^(https:\/\/i\.ytimg\.com\/vi\/[^/?#]+\/)(?:maxresdefault|sddefault|hqdefault|mqdefault|default)\.jpg$/i;
+
 export type CoverSize = "small" | "row" | "now-playing" | "card";
 
 const GOOGLE_DIM: Record<CoverSize, number> = {
@@ -95,6 +97,13 @@ const SPOTIFY_ARTIST_CODE: Record<CoverSize, string> = {
     card: "5174", // 320x320
 };
 
+const YT_IMAGE_FILE: Record<CoverSize, string> = {
+    small: "mqdefault.jpg", // 320x180
+    row: "mqdefault.jpg", // 320x180
+    "now-playing": "hqdefault.jpg", // 480x360
+    card: "hqdefault.jpg", // 480x360
+};
+
 export function sizedCover(url: string, size: CoverSize): string;
 export function sizedCover(url: string | undefined, size: CoverSize): string | undefined;
 export function sizedCover(url: string | undefined, size: CoverSize) {
@@ -117,6 +126,10 @@ export function sizedCover(url: string | undefined, size: CoverSize) {
     const spotifyArtist = url.match(SIZED_SPOTIFY_ARTIST_IMAGE);
     if (spotifyArtist) {
         return spotifyArtist[1] + SPOTIFY_ARTIST_CODE[size] + spotifyArtist[2];
+    }
+    const yt = url.match(SIZED_YT_IMAGE);
+    if (yt) {
+        return yt[1] + YT_IMAGE_FILE[size];
     }
     return url;
 }

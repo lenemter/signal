@@ -5,7 +5,7 @@ import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import HeartFilledIcon from "../shared/icons/heart-filled.svg?react";
 import { EyeOffIcon } from "./EyeIcons.tsx";
 import { NoteIcon } from "./Skeleton.tsx";
-import { sizedCover } from "../shared/coverTemplates.ts";
+import { sizedCover, type CoverSize } from "../shared/coverTemplates.ts";
 
 type PlaylistCoverProps = {
     playlist: LibraryPlaylist
@@ -42,6 +42,26 @@ function GeneratedCover({ playlist, size }: PlaylistCoverProps) {
             {size === "card" && <span className="playlist-generated-name">{playlist.name}</span>}
         </span>
     )
+}
+
+function CollageTile({ cover, size }: { cover: string; size: CoverSize }) {
+    const preferred = sizedCover(cover, size);
+    const [useOriginal, setUseOriginal] = useState(false);
+    const src = useOriginal ? cover : preferred;
+
+    return (
+        <img
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => {
+                if (!useOriginal && preferred !== cover) {
+                    setUseOriginal(true);
+                }
+            }}
+        />
+    );
 }
 
 function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
@@ -95,16 +115,11 @@ function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
         );
     } else if (playlist.covers.length > 0) {
         const tiles = playlist.covers.slice(0, 4);
+        const tileSize: CoverSize = tiles.length > 1 ? (size === "small" ? "small" : "row") : size;
         content = (
             <span className={"playlist-collage tiles-" + tiles.length}>
                 {tiles.map((cover) => (
-                    <img
-                        key={cover}
-                        src={sizedCover(cover, size)}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                    />
+                    <CollageTile key={cover} cover={cover} size={tileSize}/>
                 ))}
             </span>
         );
