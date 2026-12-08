@@ -1,30 +1,37 @@
 @font-face {
   font-family: 'Unbounded-ExtraBold';
   src: url("../shared/fonts/Unbounded/Unbounded-ExtraBold.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'Unbounded-Bold';
   src: url("../shared/fonts/Unbounded/Unbounded-Bold.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'Manrope-Regular';
   src: url("../shared/fonts/Manrope/Manrope-Regular.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'Manrope-SemiBold';
   src: url("../shared/fonts/Manrope/Manrope-SemiBold.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'Manrope-Bold';
   src: url("../shared/fonts/Manrope/Manrope-Bold.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'IBMPlexMono-Regular';
   src: url("../shared/fonts/IBM_Plex_Mono/IBMPlexMono-Regular.ttf");
+  font-display: swap;
 }
 @font-face {
   font-family: 'IBMPlexMono-Medium';
   src: url("../shared/fonts/IBM_Plex_Mono/IBMPlexMono-Medium.ttf");
+  font-display: swap;
 }
 
 :root {
