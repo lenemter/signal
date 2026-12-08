@@ -149,7 +149,6 @@ class ArtistProfileDTO(BaseModel):
 
     artist: ArtistDTO
     description: str | None = None
-    subscribers: str | int | None = None
     albums: tuple[AlbumDTO, ...] = ()
     top_tracks: tuple[TrackDTO, ...] = ()
     related_artists: tuple[ArtistDTO, ...] = ()

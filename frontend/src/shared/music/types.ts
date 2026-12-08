@@ -81,7 +81,6 @@ export type ArtistProfileRead = {
     artwork_url?: string | null
     external_url: string | null
     description: string | null
-    subscribers: string | number | null
     sources: ArtistSourceRead[]
     albums: ArtistAlbumRead[]
     top_tracks: TrackRead[]

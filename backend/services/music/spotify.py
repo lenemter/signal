@@ -516,10 +516,8 @@ class SpotifyAdapter(BaseMusicAdapter):
             by_artist = [t for t in searched if any(a.casefold() == norm_name for a in t.artists)]
             raw_top = by_artist or searched
         top_tracks = tuple(raw_top[:15])
-        followers = (data.get("followers") or {}).get("total")
         profile = ArtistProfileDTO(
             artist=artist_dto,
-            subscribers=int(followers) if isinstance(followers, int) and followers > 0 else None,
             albums=tuple(albums),
             top_tracks=top_tracks,
         )

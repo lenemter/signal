@@ -107,7 +107,6 @@ class ArtistProfileRead(BaseModel):
     artwork_url: str | None = None
     external_url: str | None = None
     description: str | None = None
-    subscribers: str | int | None = None
     sources: list[ArtistSourceRead] = []
     albums: list[ArtistAlbumRead] = []
     top_tracks: list[TrackRead] = []

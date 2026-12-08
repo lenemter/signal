@@ -78,7 +78,6 @@ class AggregatedArtistProfile:
     artwork_url: str | None
     external_url: str | None
     description: str | None
-    subscribers: str | int | None
     sources: tuple[ArtistDTO, ...]
     albums: tuple[AggregatedArtistAlbum, ...]
     top_tracks: tuple[TrackDTO, ...]
@@ -768,7 +767,6 @@ class MusicAggregator:
 
         artwork_url = next((p.artist.artwork_url for p in profiles if p.artist.artwork_url), None)
         description = next((p.description for p in profiles if p.description), None)
-        subscribers = next((p.subscribers for p in profiles if p.subscribers is not None), None)
 
         # Merge albums across services
         album_groups: dict[tuple[str, int | None], list[AlbumDTO]] = {}
@@ -815,7 +813,6 @@ class MusicAggregator:
             artwork_url=artwork_url,
             external_url=primary_artist.external_url,
             description=description,
-            subscribers=subscribers,
             sources=tuple(p.artist for p in profiles),
             albums=tuple(merged_albums),
             top_tracks=merged_tracks,

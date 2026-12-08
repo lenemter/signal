@@ -325,13 +325,10 @@ class YandexMusicAdapter(BaseMusicAdapter):
 
         raw_desc = getattr(getattr(brief, "artist", None), "description", None)
         desc = getattr(raw_desc, "text", None) if raw_desc is not None and not isinstance(raw_desc, str) else raw_desc
-        counts = getattr(getattr(brief, "artist", None), "counts", None)
-        likes_count = getattr(getattr(brief, "artist", None), "likes_count", None) or getattr(counts, "tracks", None)
 
         profile = ArtistProfileDTO(
             artist=artist_dto,
             description=str(desc) if isinstance(desc, str) and desc.strip() else None,
-            subscribers=int(likes_count) if isinstance(likes_count, int) and likes_count > 0 else None,
             albums=tuple(albums),
             top_tracks=top_tracks,
             related_artists=related,

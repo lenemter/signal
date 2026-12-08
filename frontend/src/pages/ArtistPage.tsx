@@ -41,22 +41,6 @@ const SERVICE_CODES: Record<string, string> = {
     local: "ФАЙЛ",
 };
 
-function formatSubscribers(value: string | number | null): string | null {
-    if (value === null || value === undefined || value === "") {
-        return null;
-    }
-    if (typeof value === "number") {
-        if (value >= 1_000_000) {
-            return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M подписчиков`;
-        }
-        if (value >= 1_000) {
-            return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}K подписчиков`;
-        }
-        return `${value} подписчиков`;
-    }
-    return value;
-}
-
 function albumToLibraryPlaylist(album: ArtistAlbumRead): LibraryPlaylist {
     const subtitleParts = [album.subtitle || album.artist || "Альбом", getServiceName(album.service)];
     const cover = coverUrl(album.artwork_url || album.cover);
@@ -268,7 +252,6 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
 
     const displayName = profile?.name || artist.name || "Исполнитель";
     const avatarUrl = coverUrl(profile?.artwork_url || profile?.cover) || (profile ? fallbackCover(profile.service_id) : "");
-    const subscribersText = profile ? formatSubscribers(profile.subscribers) : null;
 
     return (
         <main className="main">
@@ -317,11 +300,9 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                                 <span className="mono artist-eyebrow">ИСПОЛНИТЕЛЬ</span>
                                 <h1 className="artist-title">{displayName}</h1>
 
-                                {(profile.genres.length > 0 || subscribersText) && (
+                                {profile.genres.length > 0 && (
                                     <p className="artist-stats">
-                                        {subscribersText && <span>{subscribersText}</span>}
-                                        {subscribersText && profile.genres.length > 0 && <span> · </span>}
-                                        {profile.genres.length > 0 && <span>{profile.genres.slice(0, 5).join(", ")}</span>}
+                                        <span>{profile.genres.slice(0, 5).join(", ")}</span>
                                     </p>
                                 )}
 

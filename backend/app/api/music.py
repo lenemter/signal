@@ -1253,7 +1253,6 @@ async def _build_artist_profile_response(
         artwork_url=str(profile.artwork_url) if profile.artwork_url else None,
         external_url=str(profile.external_url) if profile.external_url else None,
         description=profile.description,
-        subscribers=profile.subscribers,
         sources=[
             ArtistSourceRead(
                 service=src.service.value,

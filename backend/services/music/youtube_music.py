@@ -443,12 +443,10 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         related = tuple(da for item in raw_related[:10] if isinstance(item, dict) and (da := _to_artist(item)))
 
         desc = data.get("description")
-        subs = data.get("subscribers")
 
         profile = ArtistProfileDTO(
             artist=artist_dto,
             description=str(desc).strip() if isinstance(desc, str) and desc.strip() else None,
-            subscribers=subs if isinstance(subs, (str, int)) and subs else None,
             albums=tuple(albums[:40]),
             top_tracks=top_tracks,
             related_artists=related,
