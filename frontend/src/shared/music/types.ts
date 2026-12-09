@@ -15,6 +15,8 @@ export type TrackRead = {
     service_id: string
     title: string
     artist: string
+    artists?: string[]
+    artist_ids?: string[]
     cover: string
     duration: number
     sources: string[]
@@ -48,7 +50,47 @@ export type ArtistRead = {
     name: string
     genres: string[]
     cover: string | null
+    artwork_url?: string | null
     external_url: string | null
+}
+
+export type ArtistSourceRead = {
+    service: ServiceId
+    service_id: string
+    name: string
+    cover: string | null
+    external_url: string | null
+}
+
+export type ArtistAlbumSourceRead = {
+    service: ServiceId
+    service_id: string
+    external_url: string | null
+}
+
+export type ArtistAlbumRead = AlbumRead & {
+    sources: ArtistAlbumSourceRead[]
+}
+
+export type ArtistProfileRead = {
+    name: string
+    service: ServiceId
+    service_id: string
+    genres: string[]
+    cover: string | null
+    artwork_url?: string | null
+    external_url: string | null
+    description: string | null
+    sources: ArtistSourceRead[]
+    albums: ArtistAlbumRead[]
+    top_tracks: TrackRead[]
+    related_artists: ArtistRead[]
+    errors: ServiceError[]
+}
+
+export type ArtistRadioResponse = {
+    tracks: TrackRead[]
+    errors: ServiceError[]
 }
 
 export type PlaylistSearchResult = {
@@ -189,11 +231,7 @@ export type RecommendationFeedbackResponse = {
 
 export type WaveResponse = {
     seed: string
-    date: string
-    title: string
-    description: string
     tracks: TrackRead[]
-    duration: number
     cached: boolean
 }
 

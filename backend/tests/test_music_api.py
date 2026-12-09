@@ -797,6 +797,137 @@ def test_user_service_albums_sync_and_removal(client: TestClient):
     r4 = client.get("/api/music/me/albums", headers=headers)
     assert len(r4.json()) == 1
 
+    # When album is removed on the external service, next sync removes stale from_service record
+    with patch("app.api.music._LIBRARY_CACHE_TTL", 0.0), patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        r5 = client.get("/api/music/me/albums", headers=headers)
+        assert r5.status_code == 200
+        assert r5.json() == []
+
+
+def test_save_album_length_validation(client: TestClient):
+    headers = get_auth_headers(client, "albumlen@example.com")
+    resp = client.put(
+        "/api/music/albums/youtube/MPREb_999/library",
+        json={"title": "x" * 256},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
+
+def test_user_service_albums_sync_beyond_100(client: TestClient):
+    from services.music.dto import AlbumDTO, Service
+
+    headers = get_auth_headers(client, "manyalbums@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Many Albums"
+    mock_ym_client.me.account.login = "many_albums"
+    mock_ym_client.me.account.uid = 991
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        conn_resp = client.post(
+            "/api/services/yandex/connect",
+            json={"token": "many_tok"},
+            headers=headers,
+        )
+    assert conn_resp.status_code == 200
+
+    remote_albums = [
+        AlbumDTO(
+            service=Service.YANDEX,
+            service_id=f"alb_{i}",
+            title=f"Album {i}",
+            subtitle="Artist · 2024",
+            artist="Artist",
+            year=2024,
+            tracks_count=10,
+        )
+        for i in range(120)
+    ]
+
+    with patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums:
+        resp = client.get("/api/music/me/albums", headers=headers)
+        assert resp.status_code == 200
+        assert len(resp.json()) == 120
+        assert mock_get_albums.call_args.kwargs["limit"] == 1000
+
+
+def test_user_playlists_db_cache_ttl(client: TestClient):
+    from services.music.dto import PlaylistDTO, Service
+
+    headers = get_auth_headers(client, "plcache@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Cache User"
+    mock_ym_client.me.account.login = "cache_user"
+    mock_ym_client.me.account.uid = 992
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        assert client.post("/api/services/yandex/connect", json={"token": "cache_tok"}, headers=headers).status_code == 200
+
+    pls = [PlaylistDTO(service=Service.YANDEX, service_id="p_cached", title="Cached PL")]
+    with patch("app.api.music.aggregator.get_user_playlists", new_callable=AsyncMock, return_value=pls) as mock_get:
+        r1 = client.get("/api/music/me/playlists", headers=headers)
+        assert r1.status_code == 200
+        assert len(r1.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+        # Second call within TTL uses DB cache without hitting external service
+        r2 = client.get("/api/music/me/playlists", headers=headers)
+        assert r2.status_code == 200
+        assert len(r2.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+
+def test_album_and_playlist_tracks_pagination(client: TestClient):
+    from services.music.dto import AlbumDTO, PlaylistDTO, Service, TrackDTO
+
+    tracks = tuple(
+        TrackDTO(
+            service=Service.YANDEX,
+            service_id=f"tr_{i}",
+            title=f"Track {i}",
+            artists=("Artist",),
+        )
+        for i in range(5)
+    )
+    alb = AlbumDTO(
+        service=Service.YANDEX,
+        service_id="alb_pag",
+        title="Paginated Album",
+        tracks=tracks,
+        tracks_count=5,
+    )
+    pl = PlaylistDTO(
+        service=Service.YANDEX,
+        service_id="pl_pag",
+        title="Paginated Playlist",
+        tracks=tracks,
+        tracks_count=5,
+    )
+
+    with patch("app.api.music.aggregator.get_album", new_callable=AsyncMock, return_value=alb):
+        r_alb = client.get("/api/music/albums/yandex/alb_pag?offset=1&limit=2")
+        assert r_alb.status_code == 200
+        data = r_alb.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_1", "tr_2"]
+
+    with patch("app.api.music.aggregator.get_playlist", new_callable=AsyncMock, return_value=pl):
+        r_pl = client.get("/api/music/playlists/yandex/pl_pag?offset=3&limit=2")
+        assert r_pl.status_code == 200
+        data = r_pl.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_3", "tr_4"]
+
 
 
 

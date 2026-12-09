@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PlaybackInfo(BaseModel):
@@ -61,13 +61,13 @@ class AlbumRead(BaseModel):
 
 
 class SaveAlbumRequest(BaseModel):
-    title: str | None = None
-    subtitle: str | None = None
-    artist: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+    subtitle: str | None = Field(default=None, max_length=255)
+    artist: str | None = Field(default=None, max_length=255)
     year: int | None = None
-    cover: str | None = None
-    tracks_count: int | None = None
-    external_url: str | None = None
+    cover: str | None = Field(default=None, max_length=1000)
+    tracks_count: int | None = Field(default=None, ge=0)
+    external_url: str | None = Field(default=None, max_length=1000)
 
 
 class ArtistRead(BaseModel):
@@ -78,6 +78,48 @@ class ArtistRead(BaseModel):
     cover: str | None = None
     artwork_url: str | None = None
     external_url: str | None = None
+
+
+class ArtistSourceRead(BaseModel):
+    service: str
+    service_id: str
+    name: str
+    cover: str | None = None
+    external_url: str | None = None
+
+
+class ArtistAlbumSourceRead(BaseModel):
+    service: str
+    service_id: str
+    external_url: str | None = None
+
+
+class ArtistAlbumRead(AlbumRead):
+    sources: list[ArtistAlbumSourceRead] = []
+
+
+class ArtistProfileRead(BaseModel):
+    name: str
+    service: str
+    service_id: str
+    genres: list[str] = []
+    cover: str | None = None
+    artwork_url: str | None = None
+    external_url: str | None = None
+    description: str | None = None
+    sources: list[ArtistSourceRead] = []
+    albums: list[ArtistAlbumRead] = []
+    top_tracks: list[TrackRead] = []
+    related_artists: list[ArtistRead] = []
+    errors: list[ServiceErrorRead] = []
+
+
+class ArtistRadioResponse(BaseModel):
+    tracks: list[TrackRead] = []
+    errors: list[ServiceErrorRead] = []
+
+
+TrackRadioResponse = ArtistRadioResponse
 
 
 class PlaylistRead(BaseModel):

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Navbar from "./widgets/Navbar.tsx";
 import Header from "./widgets/Header.tsx";
 import MainPage from "./pages/MainPage.tsx";
+import ArtistPage from "./pages/ArtistPage.tsx";
 import AuthPage from "./pages/AuthPage.tsx";
 import Player from "./widgets/Player.tsx";
 import SourcesModal from "./widgets/SourcesModal.tsx";
@@ -11,7 +12,8 @@ import { loadSession, saveSession } from "./shared/player/session.ts";
 import { createWaveStream } from "./shared/waveStream.ts";
 import type { Service, Track, User, UserFile } from "./shared/types.ts";
 import type { ServiceId } from "./shared/music/types.ts";
-import { fetchMe, fetchNextWaveTracks, fetchServices, loadUser, logout, refreshTokens, sendRecommendationFeedback } from "./shared/api.ts";
+import { fetchMe, fetchNextWaveTracks, fetchServices, fetchTrackRadio, loadUser, refreshTokens, sendRecommendationFeedback, subscribeAuthExpired } from "./shared/api.ts";
+import { clearLocalData } from "./shared/clearLocalData.ts";
 import { trackFromRead } from "./shared/music/convert.ts";
 import type { FeedbackAction } from "./shared/music/types.ts";
 import { defaultServices } from "./shared/music/services.ts";
@@ -22,16 +24,17 @@ import { AppContext } from "./shared/AppContext.tsx";
 import { dropTrim } from "./shared/player/trims.ts";
 import { usePlaylists } from "./shared/usePlaylists.ts";
 import { homeRoute } from "./shared/route.ts";
-import type { SearchCollectionRef } from "./shared/route.ts";
+import type { ArtistRef, SearchCollectionRef, SearchFilter } from "./shared/route.ts";
 import { useOverlayHistory } from "./shared/useOverlayHistory.ts";
 import type { LibraryPlaylist } from "./shared/usePlaylists.ts";
 import { createPlaylist, deletePlaylist, renamePlaylist, subscribeAddToPlaylist } from "./shared/playlists.ts";
 import PlaylistNameModal from "./widgets/PlaylistNameModal.tsx";
 import AddToPlaylistModal from "./widgets/AddToPlaylistModal.tsx";
 import ConfirmModal from "./widgets/ConfirmModal.tsx";
+import TrackEditModal from "./widgets/TrackEditModal.tsx";
 import Toast from "./widgets/Toast.tsx";
 import QueuePanel from "./widgets/QueuePanel.tsx";
-import { confirmAction } from "./shared/confirm.ts";
+import { confirmAction, dismissAllConfirms, getConfirmOpen, subscribeConfirmOpen } from "./shared/confirm.ts";
 import { trackCount } from "./shared/format.ts";
 import { showToast } from "./shared/toast.ts";
 import MobileTabBar from "./widgets/MobileTabBar.tsx";
@@ -69,32 +72,37 @@ function App() {
     const { playlists, serviceErrors, isLoading: isLoadingPlaylists, recentTracks, continuePlaylists, wave, refreshWave, togglePlaylistHidden } = usePlaylists(user, services, files, servicesReady);
     const [nameModal, setNameModal] = useState<NameModal | null>(null);
     const [trackToAdd, setTrackToAdd] = useState<Track | null>(null);
-    const hasDialog = trackToAdd !== null || nameModal !== null;
+    const [editingFile, setEditingFile] = useState<UserFile | null>(null);
+    const [hasConfirm, setHasConfirm] = useState(getConfirmOpen);
+    useEffect(() => subscribeConfirmOpen(setHasConfirm), []);
+    const hasDialog = trackToAdd !== null || nameModal !== null || editingFile !== null || hasConfirm;
     const closeDialogs = useCallback(() => {
         setTrackToAdd(null);
         setNameModal(null);
+        setEditingFile(null);
+        dismissAllConfirms();
     }, []);
     const {
         route,
         navigate,
         isSourcesOpen,
-        setIsSourcesOpen,
         isPlayerExpanded,
         isSheetOpening,
         isSheetClosing,
         queueState,
         isQueueOpen,
-        applyOverlays,
         openOverlay,
         closeOverlay,
     } = useOverlayHistory(isMobile, hasDialog, closeDialogs);
-    const { page, query: searchQuery, playlistId: openPlaylistId, collection: searchCollection = null } = route;
+    const { page, query: searchQuery, searchFilter = "all", playlistId: openPlaylistId, collection: searchCollection = null, artist: openArtistRef = null } = route;
 
     const activeWaveSeed = player.isEndless ? waveSeed : isWaveResumed ? undefined : waveSeed;
 
     useEffect(() => {
-        saveSession(player.queue, player.index, activeWaveSeed);
-    }, [player.queue, player.index, activeWaveSeed]);
+        if (user) {
+            saveSession(player.queue, player.index, activeWaveSeed);
+        }
+    }, [user, player.queue, player.index, activeWaveSeed]);
 
     useEffect(() => {
         if (!user) {
@@ -185,12 +193,10 @@ function App() {
     function selectMobileTab(tab: MobileTab) {
         if (tab === "sources") {
             if (!isSourcesOpen) {
-                applyOverlays({});
                 openOverlay("sources");
             }
             return;
         }
-        applyOverlays({});
         navigate({ page: tab, playlistId: null, query: "" });
     }
 
@@ -203,11 +209,98 @@ function App() {
     }
 
     function setSearchQuery(query: string) {
-        navigate({ ...route, query, collection: null });
+        navigate({ ...route, query, searchFilter: "all", collection: null });
+    }
+
+    function setSearchFilter(filter: SearchFilter) {
+        navigate({ ...route, searchFilter: filter, collection: null });
     }
 
     function openSearchCollection(collection: SearchCollectionRef | null) {
-        navigate({ page: "search", playlistId: null, query: searchQuery, collection });
+        navigate({ ...route, page: route.page === "library" ? "library" : "search", collection });
+    }
+
+    const trackRadioBusyRef = useRef(false);
+    const trackRadioPrefetchRef = useRef(false);
+
+    async function startTrackRadio(track: Track) {
+        if (trackRadioBusyRef.current || !track.service || !track.serviceId) {
+            return;
+        }
+        const activeServices: ServiceId[] = searchServices.length > 0
+            ? searchServices
+            : services.filter((s) => s.online).map((s) => s.id);
+        trackRadioBusyRef.current = true;
+        try {
+            const res = await fetchTrackRadio({
+                service: track.service,
+                serviceId: track.serviceId,
+                title: track.title,
+                artist: track.artist,
+                services: activeServices,
+                limit: 20,
+            });
+            const initialTracks = res.tracks.map(trackFromRead);
+            if (initialTracks.length === 0) {
+                showToast("Не удалось подобрать похожие треки");
+                return;
+            }
+            const stream = createWaveStream(
+                initialTracks,
+                `track-radio:${track.service}:${track.serviceId}:${Date.now()}`,
+                [track],
+                {
+                    onLowBuffer: (seenKeys) => {
+                        if (trackRadioPrefetchRef.current || !track.service || !track.serviceId) {
+                            return;
+                        }
+                        trackRadioPrefetchRef.current = true;
+                        fetchTrackRadio({
+                            service: track.service,
+                            serviceId: track.serviceId,
+                            title: track.title,
+                            artist: track.artist,
+                            services: activeServices,
+                            exclude: seenKeys.slice(-40),
+                            limit: 15,
+                        })
+                            .then((nextRes) => {
+                                const nextTracks = nextRes.tracks.map(trackFromRead);
+                                if (nextTracks.length > 0) {
+                                    stream.appendTracks(nextTracks);
+                                }
+                            })
+                            .catch(() => {})
+                            .finally(() => {
+                                trackRadioPrefetchRef.current = false;
+                            });
+                    },
+                },
+            );
+            const first = stream.take(Math.min(5, initialTracks.length));
+            if (first.length === 0) {
+                showToast("Не удалось подобрать похожие треки");
+                return;
+            }
+            if (player.currentTrack?.id === track.id) {
+                player.playTrack(first[0], first, stream.canRepeat ? stream.take : undefined);
+            } else {
+                player.playTrack(track, [track, ...first], stream.canRepeat ? stream.take : undefined);
+            }
+            showToast(`Радио по треку «${track.title}»`);
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : "Не удалось запустить радио по треку");
+        } finally {
+            trackRadioBusyRef.current = false;
+        }
+    }
+
+    function openArtist(artist: ArtistRef) {
+        navigate({ page: "artist", playlistId: null, query: "", searchFilter: "all", collection: null, artist });
+    }
+
+    function openArtistCollection(collection: SearchCollectionRef | null) {
+        navigate({ ...route, page: "artist", collection });
     }
 
     async function handleNameSubmit(name: string) {
@@ -281,6 +374,31 @@ function App() {
         }
     }
 
+    function clearAccountState() {
+        player.reset(demoTracks);
+        clearLocalData();
+        closeDialogs();
+        setUser(null);
+        setServices(defaultServices);
+        setServicesReady(false);
+        setFiles([]);
+        setDisabledSearchServices([]);
+        setWaveSeed(undefined);
+        setIsWaveResumed(true);
+        navigate(homeRoute, true);
+    }
+
+    const clearAccountStateRef = useRef(clearAccountState);
+    useEffect(() => {
+        clearAccountStateRef.current = clearAccountState;
+    });
+
+    useEffect(() => {
+        return subscribeAuthExpired(() => {
+            clearAccountStateRef.current();
+        });
+    }, []);
+
     useEffect(() => {
         if (loadUser() === null) {
             return;
@@ -288,8 +406,7 @@ function App() {
 
         refreshTokens().then((isValid) => {
             if (!isValid) {
-                logout();
-                setUser(null);
+                clearAccountStateRef.current();
                 return;
             }
             fetchMe().then((me) => {
@@ -311,19 +428,14 @@ function App() {
     async function handleLogout() {
         const isConfirmed = await confirmAction({
             title: "Выйти из аккаунта?",
-            text: "Плейлисты, лайки и загрузки останутся в этом браузере. Подключённые сервисы отключать не нужно.",
+            text: "Локальные данные сессии в этом браузере будут очищены. Данные в аккаунте и подключённые сервисы сохранятся.",
             confirmText: "Выйти",
             icon: "logout",
         });
         if (!isConfirmed) {
             return;
         }
-        player.stop();
-        logout();
-        setUser(null);
-        setServices(defaultServices);
-        setFiles([]);
-        navigate(homeRoute, true);
+        clearAccountState();
     }
 
     const searchServices = useMemo(
@@ -371,6 +483,8 @@ function App() {
               onSearch: setSearchQuery,
               onOpenSources: () => openOverlay("sources"),
               onPlayTrack: player.playTrack,
+              onOpenArtist: openArtist,
+              onStartTrackRadio: startTrackRadio,
           }}
       >
       <div className={["app", player.isPlaying ? "is-playing" : "", isMobile ? "is-mobile" : "", isMobile && isPlayerExpanded ? "player-expanded" : ""].filter(Boolean).join(" ")}>
@@ -395,7 +509,6 @@ function App() {
                           onLogout={handleLogout}
                           onSearch={(query) => {
                               if (query !== "") {
-                                  setIsSourcesOpen(false);
                                   setSearchQuery(query);
                               }
                           }}
@@ -403,6 +516,20 @@ function App() {
                       />
                       <SourcesModal services={services} onUpdate={setServices} onClose={() => closeOverlay("sources")} asPage/>
                   </main>
+              ) : page === "artist" && openArtistRef ? (
+                  <ArtistPage
+                      key={(openArtistRef.service ?? "name") + ":" + (openArtistRef.serviceId ?? openArtistRef.name)}
+                      artist={openArtistRef}
+                      selectedCollectionRef={searchCollection}
+                      onSelectCollection={openArtistCollection}
+                      onBack={() => {
+                          if (window.history.length > 1) {
+                              window.history.back();
+                          } else {
+                              navigate(homeRoute, true);
+                          }
+                      }}
+                  />
               ) : page === "library" && searchQuery === "" ? (
                   <LibraryPage
                       playlists={playlists}
@@ -414,13 +541,17 @@ function App() {
                       onRenamePlaylist={(playlist) => setNameModal({ mode: "rename", playlist })}
                       onDeletePlaylist={handleDeletePlaylist}
                       onTogglePlaylistHidden={togglePlaylistHidden}
+                      onEditFile={setEditingFile}
                   />
               ) : (
               <MainPage
                   wave={wave}
                   recentTracks={recentTracks}
                   continuePlaylists={continuePlaylists}
+                  isLoadingContinue={Boolean(user) && (!servicesReady || isLoadingPlaylists)}
                   searchQuery={searchQuery}
+                  searchFilter={searchFilter}
+                  onSearchFilterChange={setSearchFilter}
                   searchCollection={searchCollection}
                   onOpenSearchCollection={openSearchCollection}
                   onOpenPlaylist={openPlaylist}
@@ -470,6 +601,14 @@ function App() {
 
           <ConfirmModal/>
           <Toast/>
+
+          {editingFile && (
+              <TrackEditModal
+                  file={editingFile}
+                  onSaved={(updated) => setFiles((list) => list.map((item) => (item.id === updated.id ? updated : item)))}
+                  onClose={() => setEditingFile(null)}
+              />
+          )}
 
           {nameModal && (
               <PlaylistNameModal

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
 from app.models.common import service_column
@@ -11,6 +11,9 @@ from services.music.dto import Service
 
 class UserPlaylist(SQLModel, table=True):
     __tablename__ = "user_playlists"
+    __table_args__ = (
+        UniqueConstraint("user_id", "normalized_name", name="uq_user_playlist_name"),
+    )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
     user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
@@ -33,7 +36,14 @@ class UserPlaylistTrack(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    playlist_id: int = Field(foreign_key="user_playlists.id", index=True, nullable=False)
+    playlist_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("user_playlists.id", ondelete="CASCADE"),
+            index=True,
+            nullable=False,
+        )
+    )
     position: int = Field(default=0, nullable=False)
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
@@ -92,6 +102,44 @@ class UserServiceAlbumSync(SQLModel, table=True):
     __tablename__ = "user_service_album_syncs"
     __table_args__ = (
         UniqueConstraint("user_id", "service", name="uq_user_service_album_sync"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True, index=True)
+    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    service: Service = Field(sa_column=service_column())
+    synced_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )
+
+
+class UserServicePlaylist(SQLModel, table=True):
+    __tablename__ = "user_service_playlists"
+    __table_args__ = (
+        UniqueConstraint("user_id", "service", "service_id", name="uq_user_service_playlist"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True, index=True)
+    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    service: Service = Field(sa_column=service_column())
+    service_id: str = Field(max_length=255, index=True, nullable=False)
+    title: str = Field(max_length=255, nullable=False)
+    cover: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=1000)
+    owner_name: str | None = Field(default=None, max_length=255)
+    tracks_count: int | None = Field(default=None)
+    external_url: str | None = Field(default=None, max_length=1000)
+    position: int = Field(default=0, nullable=False)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )
+
+
+class UserServicePlaylistSync(SQLModel, table=True):
+    __tablename__ = "user_service_playlist_syncs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "service", name="uq_user_service_playlist_sync"),
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)

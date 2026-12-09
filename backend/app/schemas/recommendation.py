@@ -37,11 +37,7 @@ class RecommendationFeedbackResponse(BaseModel):
 
 class WaveResponse(BaseModel):
     seed: str
-    date: str
-    title: str
-    description: str
     tracks: list[TrackRead]
-    duration: int
     cached: bool = False
 
 

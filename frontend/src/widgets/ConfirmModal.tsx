@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { rememberSkip, subscribeConfirm } from "../shared/confirm.ts";
+import { rememberSkip, setConfirmOpen, subscribeConfirm, subscribeDismissConfirm } from "../shared/confirm.ts";
 import type { ConfirmIcon, ConfirmRequest } from "../shared/confirm.ts";
 
 const iconPaths: Record<ConfirmIcon, string> = {
@@ -103,6 +103,17 @@ function ConfirmModal() {
     const [requests, setRequests] = useState<ConfirmRequest[]>([]);
 
     useEffect(() => subscribeConfirm((request) => setRequests((list) => [...list, request])), []);
+
+    useEffect(() => {
+        setConfirmOpen(requests.length > 0);
+    }, [requests.length]);
+
+    useEffect(() => subscribeDismissConfirm(() => {
+        setRequests((list) => {
+            list.forEach((request) => request.resolve(false));
+            return [];
+        });
+    }), []);
 
     const current = requests[0];
     if (!current) {

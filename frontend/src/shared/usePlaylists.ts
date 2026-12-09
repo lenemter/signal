@@ -328,13 +328,13 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         }
         return {
             seed: remoteWave.seed,
-            date: remoteWave.date,
-            title: remoteWave.title,
-            description: remoteWave.description,
+            date: localWave.date,
+            title: localWave.title,
+            description: describeWave(resolved, historyTracks),
             tracks: resolved,
-            duration: sumDuration(resolved) || remoteWave.duration,
+            duration: sumDuration(resolved),
         };
-    }, [remoteWave, localWave, files, offline, likedKeys]);
+    }, [remoteWave, localWave, files, offline, likedKeys, historyTracks]);
 
     const togglePlaylistHidden = useCallback(async (service: ServiceId, serviceId: string, hidden: boolean) => {
         const update = (value: boolean) => {
@@ -403,6 +403,19 @@ function joinNames(names: string[]) {
     return names.slice(0, -1).join(", ") + " и " + names[names.length - 1];
 }
 
+function describeWave(tracks: Track[], history: Track[]) {
+    if (tracks.length === 0) {
+        return "Поставьте лайки, соберите плейлист или загрузите свою музыку — волна дня соберётся из них.";
+    }
+    const historyKeys = new Set(history.map(getTrackKey));
+    const names = [...new Set(tracks.map((track) => getServiceName(track.service ?? track.source)))];
+    const fromHistory = tracks.filter((track) => historyKeys.has(getTrackKey(track))).length;
+    return "Персональная волна из ваших лайков, плейлистов"
+        + (fromHistory > 0 ? " и недавних прослушиваний" : "")
+        + (names.length > 0 ? ". Источники: " + joinNames(names) : "")
+        + ". Один поток — без переключения приложений.";
+}
+
 function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track[]): DailyWave {
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0") + "." + String(now.getMonth() + 1).padStart(2, "0");
@@ -415,19 +428,10 @@ function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track
 
     playlists.forEach((playlist) => playlist.tracks?.forEach(add));
     recent.forEach(add);
-    const historyKeys = new Set(history.map(getTrackKey));
     const seed = day + "." + now.getFullYear();
     const tracks = seededShuffle([...pool.values()], seed);
     const duration = sumDuration(tracks);
-    const names = [...new Set(tracks.map((track) => getServiceName(track.service ?? track.source)))];
-    const fromHistory = tracks.filter((track) => historyKeys.has(getTrackKey(track))).length;
-
-    let description = "Поставьте лайки, соберите плейлист или загрузите свою музыку — волна дня соберётся из них.";
-    if (tracks.length > 0) {
-        description = "Персональная волна из ваших лайков, плейлистов" + (fromHistory > 0 ? " и недавних прослушиваний" : "")
-            + (names.length > 0 ? ". Источники: " + joinNames(names) : "")
-            + ". Один поток — без переключения приложений.";
-    }
+    const description = describeWave(tracks, history);
 
     return { seed, date: day, title: getWaveTitle(now.getHours()), description, tracks, duration };
 }

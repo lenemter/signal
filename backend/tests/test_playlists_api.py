@@ -213,3 +213,23 @@ def test_playlist_ownership_isolation(client: TestClient):
         == 404
     )
     assert client.delete(f"/api/playlists/{pl_id}/tracks/vk/1", headers=h2).status_code == 404
+
+
+def test_playlist_input_length_validation(client: TestClient):
+    headers = _auth_headers(client, "lenval@example.com")
+    assert client.post("/api/playlists", headers=headers, json={"name": "a" * 256}).status_code == 422
+
+    pl = client.post("/api/playlists", headers=headers, json={"name": "Valid"}).json()
+    pl_id = pl["id"]
+    assert (
+        client.patch(f"/api/playlists/{pl_id}", headers=headers, json={"name": "b" * 256}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            f"/api/playlists/{pl_id}/tracks",
+            headers=headers,
+            json={"service": "vk", "service_id": "1", "title": "t" * 256},
+        ).status_code
+        == 422
+    )

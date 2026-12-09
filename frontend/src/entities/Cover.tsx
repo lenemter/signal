@@ -1,7 +1,7 @@
 import { memo, useState } from "react";
 import Grain from "./Grain.tsx";
 import { NoteIcon, NoteOffIcon } from "./Skeleton.tsx";
-import { hiResCover } from "../shared/coverTemplates.ts";
+import { sizedCover } from "../shared/coverTemplates.ts";
 
 type CoverProps = {
     src: string
@@ -16,8 +16,10 @@ function Cover({ src, size, fallback, onAccent = false }: CoverProps) {
     const [loaded, setLoaded] = useState<string | null>(null);
     const [failed, setFailed] = useState<string[]>([]);
 
-    const primary = size === "card" || size === "now-playing" ? hiResCover(src) : src;
-    const candidates = [primary, fallback].filter((item): item is string => Boolean(item));
+    const primary = sizedCover(src, size);
+    const candidates = [primary, primary !== src ? src : undefined, fallback].filter(
+        (item): item is string => Boolean(item),
+    );
     const current = candidates.find((item) => !failed.includes(item));
     const isLoaded = current !== undefined && loaded === current;
     const iconSize = ICON_SIZE[size];

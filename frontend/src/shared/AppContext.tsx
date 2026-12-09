@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { Service, Track, User, UserFile } from "./types.ts";
 import type { ServiceId } from "./music/types.ts";
+import type { ArtistRef } from "./route.ts";
 
 export type AppContextValue = {
     user: User
@@ -17,7 +18,9 @@ export type AppContextValue = {
     onLogout: () => void
     onSearch: (query: string) => void
     onOpenSources: () => void
-    onPlayTrack: (track: Track, queue: Track[]) => void
+    onPlayTrack: (track: Track, queue: Track[], extend?: (count: number) => Track[]) => void
+    onOpenArtist: (artist: ArtistRef) => void
+    onStartTrackRadio: (track: Track) => void
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

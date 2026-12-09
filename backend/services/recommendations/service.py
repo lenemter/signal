@@ -31,24 +31,6 @@ async def invalidate_wave_cache(db: AsyncSession, user_id: int) -> None:
     await db.exec(delete(UserWaveCache).where(UserWaveCache.user_id == user_id))  # type: ignore[arg-type]
 
 
-def _wave_title_for_hour(hour: int) -> str:
-    if 5 <= hour < 12:
-        return "Утренний эфир"
-    if 12 <= hour < 17:
-        return "Дневной эфир"
-    if 17 <= hour < 22:
-        return "Эфир на закате"
-    return "Ночной эфир"
-
-
-def _build_wave_description(tracks: list[TrackRead]) -> str:
-    if not tracks:
-        return "Поставьте лайки, соберите плейлист или послушайте пару треков — ваша персональная волна соберётся автоматически."
-    sources = list(dict.fromkeys(t.source for t in tracks if t.source))
-    src_part = f" Источники: {', '.join(sources)}." if sources else ""
-    return f"Персональная волна на основе ваших вкусов и похожей музыки.{src_part}"
-
-
 async def get_daily_wave(
     db: AsyncSession,
     user: User,
@@ -61,7 +43,6 @@ async def get_daily_wave(
     assert user.id is not None
     current_time = now or datetime.now(UTC)
     today_iso = current_time.strftime("%Y-%m-%d")
-    display_date = current_time.strftime("%d.%m")
     seed = current_time.strftime("%d.%m.%Y")
 
     cache_stmt = select(UserWaveCache).where(UserWaveCache.user_id == user.id)
@@ -73,14 +54,9 @@ async def get_daily_wave(
             if len(raw_list) >= limit or len(raw_list) < 30:
                 tracks = [TrackRead(**item) for item in raw_list][:limit]
                 if tracks:
-                    total_duration = sum(max(0, t.duration) for t in tracks)
                     return WaveResponse(
                         seed=cached_row.seed,
-                        date=display_date,
-                        title=_wave_title_for_hour(current_time.hour),
-                        description=_build_wave_description(tracks),
                         tracks=tracks,
-                        duration=total_duration,
                         cached=True,
                     )
         except Exception as e:  # noqa: BLE001
@@ -131,14 +107,9 @@ async def get_daily_wave(
             db.add(existing)
             await db.commit()
 
-    total_duration = sum(max(0, t.duration) for t in tracks)
     return WaveResponse(
         seed=effective_seed,
-        date=display_date,
-        title=_wave_title_for_hour(current_time.hour),
-        description=_build_wave_description(tracks),
         tracks=tracks,
-        duration=total_duration,
         cached=False,
     )
 

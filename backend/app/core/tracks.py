@@ -172,6 +172,9 @@ async def resolve_track_snapshot(
     db: AsyncSession,
     user: User,
     ref: TrackRef,
+    *,
+    adapter: BaseMusicAdapter | None = None,
+    use_provided_adapter: bool = False,
 ) -> tuple[Service, str, str, str, str | None, int]:
     """Resolve missing track metadata from the service adapter before saving a snapshot."""
     srv = ref.service
@@ -184,7 +187,7 @@ async def resolve_track_snapshot(
 
     if not title or not artist or not cover or not duration:
         try:
-            user_adapter = await get_user_adapter(db, user, srv)
+            user_adapter = adapter if use_provided_adapter else await get_user_adapter(db, user, srv)
             t_dto = await aggregator.get_track(srv, sid, adapter=user_adapter)
             if t_dto:
                 title = title or t_dto.title
@@ -197,10 +200,10 @@ async def resolve_track_snapshot(
     return (
         srv,
         sid,
-        title or f"Track {sid}",
-        artist or "Неизвестный исполнитель",
-        cover,
-        duration,
+        (title or f"Track {sid}")[:255],
+        (artist or "Неизвестный исполнитель")[:255],
+        cover[:1000] if cover else None,
+        max(0, duration),
     )
 
 
@@ -245,6 +248,7 @@ async def build_tracks_from_records(
         title = row.title
         artist = row.artist
         duration = row.duration
+        is_playable = True
 
         if srv == Service.LOCAL and row.service_id.isdigit():
             upload = local_uploads.get(int(row.service_id))
@@ -257,6 +261,8 @@ async def build_tracks_from_records(
                 title = upload.title
                 artist = upload.artist
                 duration = upload.duration_seconds
+            else:
+                is_playable = False
         elif srv == Service.YANDEX:
             stream_url = yandex_proxy_url(srv, row.service_id, user_id)
 
@@ -275,7 +281,7 @@ async def build_tracks_from_records(
                 duration_ms=duration * 1000,
                 sources=[source_code],
                 source=source_code,
-                is_playable=True,
+                is_playable=is_playable,
                 liked=is_liked,
                 direct_audio_url=stream_url,
                 stream_url=stream_url,

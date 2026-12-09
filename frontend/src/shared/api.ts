@@ -1,6 +1,8 @@
 import type { Service, User } from "./types.ts";
 import type {
     AlbumRead,
+    ArtistProfileRead,
+    ArtistRadioResponse,
     DeviceCode,
     MusicSearchResponse,
     MyFavoritesResponse,
@@ -198,10 +200,26 @@ export async function register(email: string, name: string, password: string) {
 }
 
 let currentRefresh: Promise<boolean> | null = null;
+const authExpiredListeners = new Set<() => void>();
+
+export function subscribeAuthExpired(listener: () => void) {
+    authExpiredListeners.add(listener);
+    return () => {
+        authExpiredListeners.delete(listener);
+    };
+}
+
+function notifyAuthExpired() {
+    logout();
+    authExpiredListeners.forEach((listener) => listener());
+}
 
 async function requestNewTokens() {
     const tokens = loadTokens();
     if (tokens === null) {
+        if (loadUser() !== null) {
+            notifyAuthExpired();
+        }
         return false;
     }
 
@@ -215,6 +233,7 @@ async function requestNewTokens() {
         return true;
     } catch (error) {
         if (error instanceof ApiError && (error.status === 400 || error.status === 401 || error.status === 422)) {
+            notifyAuthExpired();
             return false;
         }
         return true;
@@ -346,6 +365,84 @@ export async function fetchServicePlaylist(service: string, serviceId: string): 
 
 export async function fetchServiceAlbum(service: string, serviceId: string): Promise<AlbumRead> {
     return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}`);
+}
+
+export async function fetchArtistProfile(params: {
+    service?: ServiceId
+    serviceId?: string
+    name?: string
+    services?: ServiceId[]
+}): Promise<ArtistProfileRead> {
+    const query = new URLSearchParams();
+    if (params.name) {
+        query.set("name", params.name);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    const qs = query.toString();
+    if (params.service && params.serviceId) {
+        return requestJson(
+            `/api/music/artists/${encodeURIComponent(params.service)}/${encodeURIComponent(params.serviceId)}/profile${qs ? `?${qs}` : ""}`,
+        );
+    }
+    return requestJson(`/api/music/artists/lookup/profile?${qs}`);
+}
+
+export async function fetchArtistRadio(params: {
+    name: string
+    sources?: { service: ServiceId, serviceId: string }[]
+    seedTracks?: { service: ServiceId, serviceId: string }[]
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        name: params.name,
+        limit: String(params.limit ?? 20),
+    });
+    for (const src of params.sources ?? []) {
+        query.append("source", `${src.service}:${src.serviceId}`);
+    }
+    for (const seed of params.seedTracks ?? []) {
+        query.append("seed_track", `${seed.service}:${seed.serviceId}`);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/artists/radio?${query.toString()}`);
+}
+
+export async function fetchTrackRadio(params: {
+    service: ServiceId
+    serviceId: string
+    title?: string
+    artist?: string
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        service: params.service,
+        service_id: params.serviceId,
+        limit: String(params.limit ?? 20),
+    });
+    if (params.title) {
+        query.set("title", params.title);
+    }
+    if (params.artist) {
+        query.set("artist", params.artist);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/tracks/radio?${query.toString()}`);
 }
 
 export async function fetchMyAlbums(): Promise<AlbumRead[]> {

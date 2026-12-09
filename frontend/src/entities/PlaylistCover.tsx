@@ -5,7 +5,7 @@ import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import HeartFilledIcon from "../shared/icons/heart-filled.svg?react";
 import { EyeOffIcon } from "./EyeIcons.tsx";
 import { NoteIcon } from "./Skeleton.tsx";
-import { hiResCover } from "../shared/coverTemplates.ts";
+import { sizedCover, type CoverSize } from "../shared/coverTemplates.ts";
 
 type PlaylistCoverProps = {
     playlist: LibraryPlaylist
@@ -44,9 +44,29 @@ function GeneratedCover({ playlist, size }: PlaylistCoverProps) {
     )
 }
 
+function CollageTile({ cover, size }: { cover: string; size: CoverSize }) {
+    const preferred = sizedCover(cover, size);
+    const [useOriginal, setUseOriginal] = useState(false);
+    const src = useOriginal ? cover : preferred;
+
+    return (
+        <img
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => {
+                if (!useOriginal && preferred !== cover) {
+                    setUseOriginal(true);
+                }
+            }}
+        />
+    );
+}
+
 function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
-    const [isLoaded, setIsLoaded] = useState(false);
-    const [isBroken, setIsBroken] = useState(false);
+    const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+    const [failedUrls, setFailedUrls] = useState<string[]>([]);
     const classes = ["playlist-cover", size];
     if (playlist.unavailable) {
         classes.push("unavailable");
@@ -60,8 +80,16 @@ function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
         );
     }
 
+    const preferredCover = playlist.cover ? sizedCover(playlist.cover, size) : undefined;
+    const coverCandidates = [
+        preferredCover,
+        preferredCover !== playlist.cover ? playlist.cover : undefined,
+    ].filter((item): item is string => Boolean(item));
+    const activeCover = coverCandidates.find((item) => !failedUrls.includes(item));
+    const isLoaded = activeCover !== undefined && loadedUrl === activeCover;
+
     let content;
-    if (playlist.cover && !isBroken) {
+    if (activeCover) {
         if (!isLoaded) {
             classes.push("sk", "loading");
         }
@@ -69,19 +97,30 @@ function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
             <>
                 {!isLoaded && <span className="playlist-loading"><NoteIcon size={size === "card" ? 44 : 14}/></span>}
                 <img
-                    src={hiResCover(playlist.cover)}
+                    key={activeCover}
+                    src={activeCover}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     className={isLoaded ? "" : "hidden"}
-                    onLoad={() => setIsLoaded(true)}
-                    onError={() => setIsBroken(true)}
+                    ref={(img) => {
+                        if (img && img.complete && img.naturalWidth > 0 && loadedUrl !== activeCover) {
+                            setLoadedUrl(activeCover);
+                        }
+                    }}
+                    onLoad={() => setLoadedUrl(activeCover)}
+                    onError={() => setFailedUrls((prev) => [...prev, activeCover])}
                 />
             </>
         );
     } else if (playlist.covers.length > 0) {
         const tiles = playlist.covers.slice(0, 4);
+        const tileSize: CoverSize = tiles.length > 1 ? (size === "small" ? "small" : "row") : size;
         content = (
             <span className={"playlist-collage tiles-" + tiles.length}>
-                {tiles.map((cover) => <img key={cover} src={hiResCover(cover)} alt=""/>)}
+                {tiles.map((cover) => (
+                    <CollageTile key={cover} cover={cover} size={tileSize}/>
+                ))}
             </span>
         );
     } else {

@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.api.deps import get_current_active_user
-from app.core.tracks import build_tracks_from_records, resolve_track_snapshot
+from app.core.tracks import (
+    build_tracks_from_records,
+    get_user_adapter,
+    resolve_track_snapshot,
+)
 from app.database import get_db
 from app.models.history import UserPlaylistHistory
 from app.models.playlist import UserPlaylist, UserPlaylistTrack
@@ -144,17 +150,71 @@ async def list_playlists(
         return []
 
     playlist_ids = [p.id for p in playlists if p.id is not None]
-    tracks_stmt = (
-        select(UserPlaylistTrack)
-        .where(UserPlaylistTrack.playlist_id.in_(playlist_ids))  # type: ignore[attr-defined]
-        .order_by(UserPlaylistTrack.position.asc(), UserPlaylistTrack.id.asc())  # type: ignore[attr-defined,union-attr]
-    )
-    tracks_res = await db.exec(tracks_stmt)
-    tracks_by_playlist: dict[int, list[UserPlaylistTrack]] = {}
-    for tr in tracks_res.all():
-        tracks_by_playlist.setdefault(tr.playlist_id, []).append(tr)
 
-    return [_serialize_playlist(p, tracks_by_playlist.get(p.id or 0, [])) for p in playlists]
+    stats_stmt = (
+        select(
+            UserPlaylistTrack.playlist_id,
+            func.count(col(UserPlaylistTrack.id)),
+            func.coalesce(func.sum(col(UserPlaylistTrack.duration)), 0),
+        )
+        .where(col(UserPlaylistTrack.playlist_id).in_(playlist_ids))
+        .group_by(col(UserPlaylistTrack.playlist_id))
+    )
+    stats_by_playlist: dict[int, tuple[int, int]] = {
+        pid: (int(cnt), int(dur))
+        for pid, cnt, dur in (await db.exec(stats_stmt)).all()
+    }
+
+    rn = (
+        func.row_number()
+        .over(
+            partition_by=col(UserPlaylistTrack.playlist_id),
+            order_by=(
+                col(UserPlaylistTrack.position).asc(),
+                col(UserPlaylistTrack.id).asc(),
+            ),
+        )
+        .label("rn")
+    )
+    covers_subq = (
+        select(
+            col(UserPlaylistTrack.playlist_id).label("playlist_id"),
+            col(UserPlaylistTrack.cover).label("cover"),
+            rn,
+        )
+        .where(
+            col(UserPlaylistTrack.playlist_id).in_(playlist_ids),
+            col(UserPlaylistTrack.cover).is_not(None),
+            col(UserPlaylistTrack.cover) != "",
+        )
+        .subquery()
+    )
+    covers_stmt = (
+        select(covers_subq.c.playlist_id, covers_subq.c.cover)
+        .where(covers_subq.c.rn <= 4)
+        .order_by(covers_subq.c.playlist_id.asc(), covers_subq.c.rn.asc())
+    )
+    covers_by_playlist: dict[int, list[str]] = {}
+    for pid, cover in (await db.exec(covers_stmt)).all():
+        if cover:
+            covers_by_playlist.setdefault(pid, []).append(cover)
+
+    result: list[UserPlaylistRead] = []
+    for p in playlists:
+        assert p.id is not None
+        cnt, total_dur = stats_by_playlist.get(p.id, (0, 0))
+        result.append(
+            UserPlaylistRead(
+                id=p.id,
+                name=p.name,
+                tracks_count=cnt,
+                duration=total_dur,
+                covers=covers_by_playlist.get(p.id, []),
+                created_at=p.created_at,
+                updated_at=p.updated_at,
+            )
+        )
+    return result
 
 
 @router.post("", response_model=UserPlaylistRead, status_code=status.HTTP_201_CREATED)
@@ -174,32 +234,74 @@ async def create_playlist(
         normalized_name=normalized_name,
     )
     db.add(playlist)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Плейлист «{cleaned_name}» уже существует",
+        ) from exc
     assert playlist.id is not None
 
+    unique_refs: list[TrackRef] = []
     seen_keys: set[tuple[str, str]] = set()
-    position = 0
     for ref in req.tracks:
-        srv, sid, title, artist, cover, duration = await resolve_track_snapshot(db, current_user, ref)
-        key = (srv, sid)
+        key = (ref.service.value, ref.service_id)
         if key in seen_keys:
             continue
         seen_keys.add(key)
-        db.add(
-            UserPlaylistTrack(
-                playlist_id=playlist.id,
-                position=position,
-                service=srv,
-                service_id=sid,
-                title=title,
-                artist=artist,
-                cover=cover,
-                duration=duration,
+        unique_refs.append(ref)
+
+    if unique_refs:
+        services_needing_lookup = {
+            ref.service
+            for ref in unique_refs
+            if not (
+                ref.title and ref.title.strip()
+                and ref.artist and ref.artist.strip()
+                and ref.cover and ref.cover.strip()
+                and ref.duration
+            )
+        }
+        adapters = {
+            srv: await get_user_adapter(db, current_user, srv)
+            for srv in services_needing_lookup
+        }
+        snapshots = await asyncio.gather(
+            *(
+                resolve_track_snapshot(
+                    db,
+                    current_user,
+                    ref,
+                    adapter=adapters.get(ref.service),
+                    use_provided_adapter=True,
+                )
+                for ref in unique_refs
             )
         )
-        position += 1
+        for position, (srv, sid, title, artist, cover, duration) in enumerate(snapshots):
+            db.add(
+                UserPlaylistTrack(
+                    playlist_id=playlist.id,
+                    position=position,
+                    service=srv,
+                    service_id=sid,
+                    title=title,
+                    artist=artist,
+                    cover=cover,
+                    duration=duration,
+                )
+            )
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Плейлист «{cleaned_name}» уже существует",
+        ) from exc
     await db.refresh(playlist)
     return await _build_playlist_read(db, playlist)
 
@@ -227,7 +329,14 @@ async def rename_playlist(
     playlist.normalized_name = normalized_name
     playlist.updated_at = datetime.now(UTC)
     db.add(playlist)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Плейлист «{cleaned_name}» уже существует",
+        ) from exc
     await db.refresh(playlist)
     return await _build_playlist_read(db, playlist)
 
@@ -320,7 +429,12 @@ async def add_track_to_playlist(
     )
     playlist.updated_at = datetime.now(UTC)
     db.add(playlist)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        playlist = await _get_owned_playlist(db, current_user.id, playlist_id)
+        return await _build_playlist_read(db, playlist)
     await db.refresh(playlist)
     return await _build_playlist_read(db, playlist)
 

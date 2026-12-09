@@ -20,6 +20,11 @@ function Header({ user, services, onLogout, onSearch, searchQuery = "" }: Header
     const isMobile = useIsMobile();
     const { searchServices, onToggleSearchService } = useAppContext();
     const [query, setQuery] = useState(searchQuery);
+    const [prevSearchQuery, setPrevSearchQuery] = useState(searchQuery);
+    if (prevSearchQuery !== searchQuery) {
+        setPrevSearchQuery(searchQuery);
+        setQuery(searchQuery);
+    }
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);

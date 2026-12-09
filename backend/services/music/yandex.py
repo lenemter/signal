@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar
@@ -28,6 +29,7 @@ from .base import AdapterError, BaseMusicAdapter
 from .dto import (
     AlbumDTO,
     ArtistDTO,
+    ArtistProfileDTO,
     ErrorKind,
     PlaybackDTO,
     PlaybackKind,
@@ -41,6 +43,8 @@ from .dto import (
 log = logging.getLogger(__name__)
 
 _WEB_URL = "https://music.yandex.ru"
+_ARTIST_PROFILE_CACHE_TTL = 1800.0
+_ARTIST_PROFILE_CACHE: dict[str, tuple[float, ArtistProfileDTO]] = {}
 
 
 @contextmanager
@@ -289,6 +293,51 @@ class YandexMusicAdapter(BaseMusicAdapter):
                 return None
         return _to_artist(found[0]) if found else None
 
+    def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
+        now = time.monotonic()
+        cached = _ARTIST_PROFILE_CACHE.get(service_id)
+        if cached and (now - cached[0]) < _ARTIST_PROFILE_CACHE_TTL:
+            return cached[1]
+        with _translate_errors():
+            try:
+                brief = self._client.artists_brief_info(service_id)
+            except (NotFoundError, BadRequestError):
+                return None
+        if brief is None:
+            return None
+        artist_dto = _to_artist(getattr(brief, "artist", None))
+        if artist_dto is None:
+            return None
+
+        raw_albums = list(getattr(brief, "albums", None) or [])
+        seen_album_ids: set[str] = set()
+        albums: list[AlbumDTO] = []
+        for alb in raw_albums[:40]:
+            if (dto := _to_album(alb)) and dto.service_id not in seen_album_ids:
+                seen_album_ids.add(dto.service_id)
+                albums.append(dto)
+
+        raw_tracks = list(getattr(brief, "popular_tracks", None) or [])
+        top_tracks = tuple(dt for t in raw_tracks[:15] if (dt := _to_track(t)))
+
+        raw_similar = list(getattr(brief, "similar_artists", None) or [])
+        related = tuple(da for a in raw_similar[:10] if (da := _to_artist(a)))
+
+        raw_desc = getattr(getattr(brief, "artist", None), "description", None)
+        desc = getattr(raw_desc, "text", None) if raw_desc is not None and not isinstance(raw_desc, str) else raw_desc
+
+        profile = ArtistProfileDTO(
+            artist=artist_dto,
+            description=str(desc) if isinstance(desc, str) and desc.strip() else None,
+            albums=tuple(albums),
+            top_tracks=top_tracks,
+            related_artists=related,
+        )
+        if len(_ARTIST_PROFILE_CACHE) >= 200:
+            _ARTIST_PROFILE_CACHE.clear()
+        _ARTIST_PROFILE_CACHE[service_id] = (now, profile)
+        return profile
+
     def get_album(self, service_id: str) -> AlbumDTO | None:
         with _translate_errors():
             try:
@@ -431,3 +480,51 @@ class YandexMusicAdapter(BaseMusicAdapter):
                 if len(out) >= limit:
                     break
         return out
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+
+        def _append(candidates: list[TrackDTO]) -> None:
+            for t in candidates:
+                if t.service_id in seen_ids:
+                    continue
+                seen_ids.add(t.service_id)
+                out.append(t)
+                if len(out) >= limit:
+                    break
+
+        if artist_id:
+            try:
+                with _translate_errors():
+                    station = self._client.rotor_station_tracks(f"artist:{artist_id}")
+                sequence = getattr(station, "sequence", None) or []
+                station_tracks = [
+                    t_dto
+                    for item in sequence
+                    if (t_dto := _to_track(getattr(item, "track", None))) is not None
+                ]
+                _append(station_tracks)
+            except AdapterError as e:
+                log.warning("Yandex artist radio rotor_station_tracks failed for %s: %s", artist_id, e)
+
+        effective_seed = seed_track_id
+        if len(out) < limit and not effective_seed and artist_id:
+            profile = self.get_artist_profile(artist_id)
+            if profile and profile.top_tracks:
+                effective_seed = profile.top_tracks[0].service_id
+                _append(list(profile.top_tracks))
+
+        if len(out) < limit and effective_seed:
+            _append(self.get_similar_tracks(effective_seed, limit=limit))
+
+        return out[:limit]

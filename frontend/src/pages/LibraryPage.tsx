@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { confirmAction } from "../shared/confirm.ts";
 import type { DragEvent } from "react";
 import Header from "../widgets/Header.tsx";
-import TrackEditModal from "../widgets/TrackEditModal.tsx";
 import Equalizer from "../entities/Equalizer.tsx";
 import { formatTime } from "../shared/format.ts";
 import { deleteUpload } from "../shared/library.ts";
@@ -37,6 +36,7 @@ type LibraryPageProps = {
     onRenamePlaylist: (playlist: LibraryPlaylist) => void
     onDeletePlaylist: (playlist: LibraryPlaylist) => void
     onTogglePlaylistHidden: (service: ServiceId, serviceId: string, hidden: boolean) => Promise<void>
+    onEditFile: (file: UserFile) => void
 }
 
 function LibraryPage(props: LibraryPageProps) {
@@ -57,7 +57,7 @@ function LibraryPage(props: LibraryPageProps) {
     const playingFileId = currentTrack.service === "local" ? Number(currentTrack.serviceId) : null;
     const onPlay = (file: UserFile) => onPlayTrack(trackFromFile(file), files.map(trackFromFile));
     const { playlists, playlistErrors = [], isLoadingPlaylists, openPlaylistId } = props;
-    const { onOpenPlaylist, onCreatePlaylist, onRenamePlaylist, onDeletePlaylist, onTogglePlaylistHidden } = props;
+    const { onOpenPlaylist, onCreatePlaylist, onRenamePlaylist, onDeletePlaylist, onTogglePlaylistHidden, onEditFile } = props;
     const openPlaylist = playlists.find((playlist) => playlist.id === openPlaylistId) ?? null;
     const hasServicePlaylists = playlists.some((playlist) => playlist.kind === "service");
     const visiblePlaylists = playlists.filter((playlist) => !playlist.hidden);
@@ -93,7 +93,6 @@ function LibraryPage(props: LibraryPageProps) {
         );
     }
     const uploader = useUploader(files, onFilesChange);
-    const [editingFile, setEditingFile] = useState<UserFile | null>(null);
     const [isDragOver, setIsDragOver] = useState(false);
     const [deleteError, setDeleteError] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
@@ -123,10 +122,6 @@ function LibraryPage(props: LibraryPageProps) {
         } catch (err) {
             setDeleteError(file.name + ": " + (err instanceof Error ? err.message : "не удалось удалить"));
         }
-    }
-
-    function handleSaved(updated: UserFile) {
-        onFilesChange(files.map((item) => (item.id === updated.id ? updated : item)));
     }
 
     return (
@@ -279,7 +274,7 @@ function LibraryPage(props: LibraryPageProps) {
                                     title="Изменить название, исполнителя и обложку"
                                     onClick={(event) => {
                                         event.stopPropagation();
-                                        setEditingFile(file);
+                                        onEditFile(file);
                                     }}
                                 >
                                     <PencilIcon/>
@@ -299,14 +294,6 @@ function LibraryPage(props: LibraryPageProps) {
                     </ol>
                 )}
             </section>
-            )}
-
-            {editingFile && (
-                <TrackEditModal
-                    file={editingFile}
-                    onSaved={handleSaved}
-                    onClose={() => setEditingFile(null)}
-                />
             )}
         </main>
     )

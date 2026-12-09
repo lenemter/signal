@@ -10,19 +10,19 @@ from app.schemas.common import ServiceId, ServiceName
 class TrackRef(BaseModel):
     service: ServiceName
     service_id: ServiceId
-    title: str | None = None
-    artist: str | None = None
-    cover: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+    artist: str | None = Field(default=None, max_length=255)
+    cover: str | None = Field(default=None, max_length=1000)
     duration: int | None = Field(default=None, ge=0)
 
 
 class PlaylistCreateRequest(BaseModel):
-    name: str
-    tracks: list[TrackRef] = Field(default_factory=list)
+    name: str = Field(max_length=255)
+    tracks: list[TrackRef] = Field(default_factory=list, max_length=500)
 
 
 class PlaylistUpdateRequest(BaseModel):
-    name: str
+    name: str = Field(max_length=255)
 
 
 class UserPlaylistRead(BaseModel):
