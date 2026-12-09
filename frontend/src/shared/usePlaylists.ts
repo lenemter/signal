@@ -312,7 +312,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
             .slice(0, CONTINUE_COUNT);
     }, [playlists, playlistPlays]);
 
-    const localWave = useMemo(() => buildWave(playlists, recentTracks, historyTracks), [playlists, recentTracks, historyTracks]);
+    const localWave = useMemo(() => buildWave(playlists, recentTracks), [playlists, recentTracks, historyTracks]);
 
     const wave = useMemo<DailyWave>(() => {
         if (!remoteWave || remoteWave.tracks.length === 0) {
@@ -330,7 +330,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         return {
             seed: remoteWave.seed,
             date: localWave.date,
-            description: describeWave(resolved, historyTracks),
+            description: describeWave(resolved),
             tracks: resolved,
             duration: sumDuration(resolved),
         };
@@ -382,21 +382,14 @@ export type DailyWave = {
     duration: number
 }
 
-function joinNames(names: string[]) {
-    if (names.length <= 1) {
-        return names[0] ?? "";
-    }
-    return names.slice(0, -1).join(", ") + " и " + names[names.length - 1];
-}
-
-function describeWave(tracks: Track[], history: Track[]) {
+function describeWave(tracks: Track[]) {
     if (tracks.length === 0) {
         return "Поставьте лайки, соберите плейлист или загрузите свою музыку — волна дня соберётся из них.";
     }
     return "Персональная волна из ваших лайков, плейлистов и недавних прослушиваний. Один поток — без переключения приложений.";
 }
 
-function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track[]): DailyWave {
+function buildWave(playlists: LibraryPlaylist[], recent: Track[]): DailyWave {
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0") + "." + String(now.getMonth() + 1).padStart(2, "0");
     const pool = new Map<string, Track>();
@@ -411,7 +404,7 @@ function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track
     const seed = day + "." + now.getFullYear();
     const tracks = seededShuffle([...pool.values()], seed);
     const duration = sumDuration(tracks);
-    const description = describeWave(tracks, history);
+    const description = describeWave(tracks);
 
     return { seed, date: day, description, tracks, duration };
 }
