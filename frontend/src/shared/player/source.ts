@@ -3,6 +3,7 @@ import { getUploadAudioUrl } from "../library.ts";
 import type { Track } from "../types.ts";
 import { createAudioEngine } from "./audioEngine.ts";
 import { createSoundCloudEngine } from "./soundcloudEngine.ts";
+import { createSpotifyEngine } from "./spotifyEngine.ts";
 import { createYouTubeEngine } from "./youtubeEngine.ts";
 import type { EngineEvents, PlaybackSource, PlayerEngine } from "./types.ts";
 
@@ -85,6 +86,9 @@ async function fetchSource(track: Track): Promise<PlaybackSource> {
     if (playback?.kind === "soundcloud_widget") {
         return { kind: "soundcloud", src: playback.ref };
     }
+    if (playback?.kind === "spotify_sdk") {
+        return { kind: "spotify", src: playback.ref };
+    }
 
     return {
         kind: "unsupported",
@@ -93,12 +97,15 @@ async function fetchSource(track: Track): Promise<PlaybackSource> {
     };
 }
 
-export function createEngine(kind: "audio" | "youtube" | "soundcloud", events: EngineEvents): PlayerEngine {
+export function createEngine(kind: "audio" | "youtube" | "soundcloud" | "spotify", events: EngineEvents): PlayerEngine {
     if (kind === "youtube") {
         return createYouTubeEngine(events);
     }
     if (kind === "soundcloud") {
         return createSoundCloudEngine(events);
+    }
+    if (kind === "spotify") {
+        return createSpotifyEngine(events);
     }
     return createAudioEngine(events);
 }

@@ -65,6 +65,7 @@ class LocalFilesAdapter(BaseMusicAdapter):
         query: str,
         types: frozenset[SearchType] = frozenset({SearchType.TRACK}),
         limit: int = 10,
+        offset: int = 0,
     ) -> SearchResultDTO:
         query = query.strip()
         # Альбомы, артисты и плейлисты для загрузок не поддерживаются: молча пропускаем,
@@ -72,12 +73,14 @@ class LocalFilesAdapter(BaseMusicAdapter):
         if not query or limit <= 0 or SearchType.TRACK not in types:
             return SearchResultDTO(query=query)
 
+        cur_offset = max(offset, 0)
         tokens = query.casefold().split()
         found = [
             t for t in self._tracks.values()
             if all(tok in f"{t.title} {' '.join(t.artists)}".casefold() for tok in tokens)
         ]
-        return SearchResultDTO(query=query, tracks=tuple(found[:limit]))
+        page = found[cur_offset : cur_offset + limit]
+        return SearchResultDTO(query=query, tracks=tuple(page), has_more=len(found) > cur_offset + limit)
 
     def get_track(self, service_id: str) -> TrackDTO | None:
         return self._tracks.get(service_id.strip())

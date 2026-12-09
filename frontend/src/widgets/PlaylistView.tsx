@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import TrackRow from "../entities/TrackRow.tsx";
 import { TrackListSkeleton } from "../entities/Skeleton.tsx";
 import PlaylistCover from "../entities/PlaylistCover.tsx";
-import { fetchServicePlaylist } from "../shared/api.ts";
+import { fetchServiceAlbum, fetchServicePlaylist } from "../shared/api.ts";
 import { trackFromRead } from "../shared/music/convert.ts";
 import { removeTrackFromPlaylist } from "../shared/playlists.ts";
 import { markPlaylistPlayed } from "../shared/history.ts";
 import { getTrackKey } from "../shared/favorites.ts";
 import { formatLongTime, trackCount } from "../shared/format.ts";
 import { getServiceName } from "../shared/music/services.ts";
+import { addSavedAlbum, isAlbumSaved, removeSavedAlbum, useSavedAlbums } from "../shared/savedAlbums.ts";
+import { showToast } from "../shared/toast.ts";
+import { useVirtualWindow } from "../shared/useVirtualWindow.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { Service, Track } from "../shared/types.ts";
 import PlayIcon from "../shared/icons/play.svg?react";
@@ -17,6 +20,7 @@ type PlaylistViewProps = {
     playlist: LibraryPlaylist
     services: Service[]
     currentTrackId: string | null
+    backLabel?: string
     onPlay: (track: Track, queue: Track[]) => void
     onBack: () => void
     onRename: () => void
@@ -28,6 +32,7 @@ const kindLabels = {
     liked: "АВТО ПЛЕЙЛИСТ",
     user: "ВАШ ПЛЕЙЛИСТ",
     service: "ПЛЕЙЛИСТ ИЗ СЕРВИСА",
+    album: "АЛЬБОМ",
 };
 
 function keepRemoved(shown: Track[], current: Track[]) {
@@ -39,33 +44,55 @@ function keepRemoved(shown: Track[], current: Track[]) {
 }
 
 function PlaylistView(props: PlaylistViewProps) {
-    const { playlist, services, currentTrackId, onBack, onRename, onDelete, onOpenSources } = props;
+    const { playlist, services, currentTrackId, backLabel = "← МЕДИАТЕКА", onBack, onRename, onDelete, onOpenSources } = props;
+    const onPlayProp = props.onPlay;
 
-    function onPlay(track: Track, queue: Track[]) {
-        markPlaylistPlayed(playlist.id);
-        props.onPlay(track, queue);
-    }
     const [loadedTracks, setLoadedTracks] = useState<Track[] | null>(null);
+    const [loadedMeta, setLoadedMeta] = useState<{
+        name?: string
+        subtitle?: string
+        artist?: string | null
+        year?: number | null
+        cover?: string
+        externalUrl?: string
+        tracksCount?: number
+    } | null>(null);
+    const [isSavingAlbum, setIsSavingAlbum] = useState(false);
+    const savedAlbums = useSavedAlbums();
     const needsLoading = playlist.tracks === null && !playlist.unavailable;
     const [isLoading, setIsLoading] = useState(needsLoading);
     const [error, setError] = useState("");
     const [likedShown, setLikedShown] = useState<Track[]>(playlist.tracks ?? []);
     const [likedSource, setLikedSource] = useState(playlist.tracks);
 
+    const isAlbum = playlist.kind === "album";
+    const service = (playlist.kind === "service" || playlist.kind === "album") ? playlist.service : undefined;
+    const serviceId = (playlist.kind === "service" || playlist.kind === "album") ? playlist.serviceId : undefined;
+
     useEffect(() => {
-        if (!needsLoading || !playlist.service || !playlist.serviceId) {
+        if (!needsLoading || !service || !serviceId) {
             return;
         }
         let isCancelled = false;
-        fetchServicePlaylist(playlist.service, playlist.serviceId)
+        const loader = isAlbum ? fetchServiceAlbum(service, serviceId) : fetchServicePlaylist(service, serviceId);
+        loader
             .then((data) => {
                 if (!isCancelled) {
                     setLoadedTracks((data.tracks ?? []).map(trackFromRead));
+                    setLoadedMeta({
+                        name: "title" in data ? data.title : data.name,
+                        subtitle: "subtitle" in data ? data.subtitle : undefined,
+                        artist: "artist" in data ? data.artist : undefined,
+                        year: "year" in data ? data.year : undefined,
+                        cover: data.cover || data.artwork_url || undefined,
+                        externalUrl: data.external_url ?? undefined,
+                        tracksCount: data.tracks_count ?? undefined,
+                    });
                 }
             })
             .catch((err) => {
                 if (!isCancelled) {
-                    setError(err instanceof Error ? err.message : "Не удалось загрузить плейлист");
+                    setError(err instanceof Error ? err.message : (isAlbum ? "Не удалось загрузить альбом" : "Не удалось загрузить плейлист"));
                 }
             })
             .finally(() => {
@@ -76,18 +103,47 @@ function PlaylistView(props: PlaylistViewProps) {
         return () => {
             isCancelled = true;
         };
-    }, [needsLoading, playlist.service, playlist.serviceId]);
+    }, [needsLoading, service, serviceId, isAlbum]);
 
     if (playlist.kind === "liked" && playlist.tracks !== likedSource) {
         setLikedSource(playlist.tracks);
         setLikedShown(keepRemoved(likedShown, playlist.tracks ?? []));
     }
 
-    const tracks = playlist.kind === "liked" ? likedShown : (playlist.tracks ?? loadedTracks ?? []);
-    const playable = tracks.filter((track) => !track.unavailable);
+    const tracks = useMemo(
+        () => (playlist.kind === "liked" ? likedShown : (playlist.tracks ?? loadedTracks ?? [])),
+        [playlist.kind, likedShown, playlist.tracks, loadedTracks],
+    );
+    const playable = useMemo(() => tracks.filter((track) => !track.unavailable), [tracks]);
     const unavailableCount = tracks.length - playable.length;
-    const duration = tracks.reduce((total, track) => total + (track.duration || 0), 0);
-    const meta = [trackCount(playlist.tracks ? tracks.length : (loadedTracks?.length ?? playlist.tracksCount))];
+    const duration = useMemo(
+        () => tracks.reduce((total, track) => total + (track.duration || 0), 0),
+        [tracks],
+    );
+    const { listRef, start, end, paddingTop, paddingBottom } = useVirtualWindow(tracks.length);
+    const visibleTracks = useMemo(() => tracks.slice(start, end), [tracks, start, end]);
+
+    const onPlay = useCallback((track: Track, queue: Track[]) => {
+        markPlaylistPlayed(playlist.id);
+        onPlayProp(track, queue);
+    }, [playlist.id, onPlayProp]);
+
+    const handleRowPlay = useCallback((item: Track) => {
+        onPlay(item, playable);
+    }, [onPlay, playable]);
+
+    const handleRemove = useMemo(() => {
+        if (playlist.kind !== "user") {
+            return undefined;
+        }
+        const playlistId = playlist.playlistId;
+        return (item: Track) => {
+            removeTrackFromPlaylist(playlistId, item).catch((err) => {
+                showToast(err instanceof Error ? err.message : "Не удалось убрать трек");
+            });
+        };
+    }, [playlist]);
+    const meta = [trackCount(playlist.tracks ? tracks.length : (loadedTracks?.length ?? loadedMeta?.tracksCount ?? playlist.tracksCount))];
     if (duration > 0) {
         meta.push(formatLongTime(Math.round(duration / 60)));
     }
@@ -95,37 +151,97 @@ function PlaylistView(props: PlaylistViewProps) {
         meta.push(unavailableCount + " недоступно");
     }
 
-    const serviceName = playlist.service ? getServiceName(playlist.service) : "";
+    const serviceName = service ? getServiceName(service) : "";
+
+    const displayPlaylist = useMemo(() => {
+        if (!loadedMeta) {
+            return playlist;
+        }
+        return {
+            ...playlist,
+            name: playlist.name || loadedMeta.name || playlist.name,
+            cover: playlist.cover || loadedMeta.cover || playlist.cover,
+            externalUrl: playlist.externalUrl || loadedMeta.externalUrl,
+        };
+    }, [playlist, loadedMeta]);
+
+    const albumSaved = isAlbum && isAlbumSaved(savedAlbums, service, serviceId);
+
+    const handleToggleSaveAlbum = async () => {
+        if (!isAlbum || !service || !serviceId || isSavingAlbum) {
+            return;
+        }
+        setIsSavingAlbum(true);
+        try {
+            if (albumSaved) {
+                await removeSavedAlbum(service, serviceId);
+                showToast("Альбом убран из медиатеки");
+            } else {
+                await addSavedAlbum({
+                    service,
+                    service_id: serviceId,
+                    title: displayPlaylist.name || loadedMeta?.name || "Альбом",
+                    subtitle: loadedMeta?.subtitle || displayPlaylist.subtitle,
+                    artist: loadedMeta?.artist,
+                    year: loadedMeta?.year,
+                    cover: displayPlaylist.cover ?? null,
+                    tracks_count: tracks.length || loadedMeta?.tracksCount || displayPlaylist.tracksCount,
+                    external_url: displayPlaylist.externalUrl ?? null,
+                });
+                showToast("Альбом добавлен в медиатеку");
+            }
+        } catch (err) {
+            showToast(err instanceof Error ? err.message : "Не удалось обновить медиатеку");
+        } finally {
+            setIsSavingAlbum(false);
+        }
+    };
 
     return (
         <section className="section library">
-            <button className="link-plain section-link playlist-back" onClick={onBack}>← МЕДИАТЕКА</button>
+            <button className="link-plain section-link playlist-back" onClick={onBack}>{backLabel}</button>
 
             <div className="playlist-hero">
                 <div className="playlist-hero-cover">
-                    <PlaylistCover key={playlist.id} playlist={playlist} size="card"/>
+                    <PlaylistCover key={displayPlaylist.id + (displayPlaylist.cover ?? "")} playlist={displayPlaylist} size="card"/>
                 </div>
                 <div className="playlist-hero-info">
-                    <span className="label">{playlist.kind === "service" && playlist.service ? "ПЛЕЙЛИСТ · " + serviceName.toUpperCase() : kindLabels[playlist.kind]}</span>
-                    <h1 className="library-title">{playlist.name}</h1>
-                    <span className="mono">{playlist.unavailable ? playlist.subtitle : meta.join(" · ")}</span>
+                    <span className="label">
+                        {displayPlaylist.kind === "album"
+                            ? "АЛЬБОМ · " + serviceName.toUpperCase()
+                            : displayPlaylist.kind === "service"
+                                ? "ПЛЕЙЛИСТ · " + serviceName.toUpperCase()
+                                : kindLabels[displayPlaylist.kind]}
+                    </span>
+                    <h1 className="library-title">{displayPlaylist.name || "Загрузка…"}</h1>
+                    <span className="mono">{displayPlaylist.unavailable ? displayPlaylist.subtitle : meta.join(" · ")}</span>
                     <div className="playlist-actions">
-                        {playlist.unavailable ? (
-                            <button className="button accent" onClick={onOpenSources}>Подключить {playlist.unavailable}</button>
+                        {displayPlaylist.unavailable ? (
+                            <button className="button accent" onClick={onOpenSources}>Подключить {displayPlaylist.unavailable}</button>
                         ) : (
                             <button className="button accent" disabled={playable.length === 0} onClick={() => onPlay(playable[0], playable)}>
                                 <PlayIcon width={18} height={18}/>
                                 Слушать
                             </button>
                         )}
-                        {playlist.kind === "user" && (
+                        {displayPlaylist.kind === "album" && (
+                            <button
+                                type="button"
+                                className={albumSaved ? "button outline-light small active" : "button outline-light small"}
+                                disabled={isSavingAlbum}
+                                onClick={handleToggleSaveAlbum}
+                            >
+                                {albumSaved ? "В медиатеке ✓" : "+ В медиатеку"}
+                            </button>
+                        )}
+                        {displayPlaylist.kind === "user" && (
                             <>
                                 <button className="button outline-light small" onClick={onRename}>Переименовать</button>
                                 <button className="button outline-light small" onClick={onDelete}>Удалить</button>
                             </>
                         )}
-                        {playlist.externalUrl && (
-                            <a className="button outline-light small" href={playlist.externalUrl} target="_blank" rel="noopener noreferrer">
+                        {displayPlaylist.externalUrl && (
+                            <a className="button outline-light small" href={displayPlaylist.externalUrl} target="_blank" rel="noopener noreferrer">
                                 {serviceName ? "Открыть в " + serviceName.replace(/Музыка$/, "Музыке") : "Открыть в сервисе"}
                             </a>
                         )}
@@ -141,25 +257,27 @@ function PlaylistView(props: PlaylistViewProps) {
                     <p>
                         {playlist.kind === "liked" && "Ставьте сердечко трекам — они будут собираться здесь. Лайки из подключённых сервисов тоже появятся тут."}
                         {playlist.kind === "user" && "Плейлист пуст. Нажмите «+» у любого трека в поиске, рекомендациях или медиатеке, чтобы добавить его сюда."}
-                        {playlist.kind === "service" && "В этом плейлисте нет треков, которые можно показать."}
+                        {(playlist.kind === "service" || playlist.kind === "album") && "В этом списке нет треков, которые можно показать."}
                     </p>
                 </div>
             )}
 
             {tracks.length > 0 && (
-                <ol className="track-list">
-                    {tracks.map((track, index) => (
+                <ol
+                    ref={listRef}
+                    className="track-list"
+                    style={paddingTop > 0 || paddingBottom > 0 ? { paddingTop, paddingBottom } : undefined}
+                >
+                    {visibleTracks.map((track, index) => (
                         <TrackRow
                             key={track.id}
                             track={track}
-                            number={index + 1}
+                            number={start + index + 1}
                             isPlaying={track.id === currentTrackId}
                             services={services}
-                            onPlay={(item) => onPlay(item, playable)}
+                            onPlay={handleRowPlay}
                             onUnavailableClick={onOpenSources}
-                            onRemove={playlist.kind === "user"
-                                ? (item) => removeTrackFromPlaylist(playlist.id.slice("user:".length), item)
-                                : undefined}
+                            onRemove={handleRemove}
                         />
                     ))}
                 </ol>

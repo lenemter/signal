@@ -12,7 +12,7 @@ type WaveOfDayProps = {
 
 function WaveOfDay({ wave, onPlayWave }: WaveOfDayProps) {
     const isEmpty = wave.tracks.length === 0;
-    const count = trackCount(wave.tracks.length).toUpperCase();
+    const count = isEmpty ? trackCount(0).toUpperCase() : "ПОТОК ДНЯ";
     const duration = formatLongTime(wave.duration > 0 ? Math.max(1, Math.round(wave.duration / 60)) : 0);
 
 

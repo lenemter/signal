@@ -1,6 +1,9 @@
+import contextlib
 import logging
 import sys
 from contextlib import asynccontextmanager
+
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -10,31 +13,31 @@ if sys.platform == "win32":
     import warnings
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        try:
+        with contextlib.suppress(AttributeError):
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-        except Exception:
-            pass
 
 from app.api.auth import router as auth_router
+from app.api.history import router as history_router
 from app.api.music import router as music_router
+from app.api.playlists import router as playlists_router
+from app.api.recommendations import router as recommendations_router
 from app.api.services import router as services_router
+from app.api.trims import router as trims_router
 from app.api.uploads import router as uploads_router
 from app.config import settings
-from app.database import close_db, init_db
+from app.database import close_db
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize database tables on startup (no migrations needed)
+    app.state.http_client = httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     try:
-        await init_db()
-        logger.info("Database tables initialized successfully.")
-    except Exception as e:
-        logger.warning("Could not initialize database on startup: %s", e)
-    yield
-    await close_db()
+        yield
+    finally:
+        await app.state.http_client.aclose()
+        await close_db()
 
 
 app = FastAPI(
@@ -53,8 +56,12 @@ app.add_middleware(
 
 # Register routes
 app.include_router(auth_router)
+app.include_router(history_router)
 app.include_router(music_router)
+app.include_router(playlists_router)
+app.include_router(recommendations_router)
 app.include_router(services_router)
+app.include_router(trims_router)
 app.include_router(uploads_router)
 
 

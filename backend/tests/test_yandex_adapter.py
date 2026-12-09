@@ -1,5 +1,13 @@
 from unittest.mock import MagicMock, patch
+
 import pytest
+from yandex_music.exceptions import (
+    BadRequestError,
+    NotFoundError,
+    TimedOutError,
+    UnauthorizedError,
+    YandexMusicError,
+)
 
 from services.music.base import AdapterError
 from services.music.dto import ErrorKind, SearchType, Service
@@ -12,13 +20,6 @@ from services.music.yandex import (
     _to_track,
     _translate_errors,
 )
-from yandex_music.exceptions import (
-    BadRequestError,
-    NotFoundError,
-    TimedOutError,
-    UnauthorizedError,
-    YandexMusicError,
-)
 
 
 def test_cover_url():
@@ -30,7 +31,7 @@ def test_cover_url():
     mock_cover = MagicMock()
     mock_cover.uri = "https://cdn.example.com/%%"
     entity.cover = mock_cover
-    assert _cover_url(entity) == "https://cdn.example.com/400x400"
+    assert _cover_url(entity) == "https://cdn.example.com/1000x1000"
 
     entity.cover = None
     entity.og_image = None
@@ -38,31 +39,26 @@ def test_cover_url():
 
 
 def test_translate_errors():
-    with pytest.raises(AdapterError) as exc_info:
-        with _translate_errors():
-            raise UnauthorizedError("Invalid token")
+    with pytest.raises(AdapterError) as exc_info, _translate_errors():
+        raise UnauthorizedError("Invalid token")
     assert exc_info.value.kind == ErrorKind.AUTH_FAILED
     assert exc_info.value.status_code == 401
 
-    with pytest.raises(AdapterError) as exc_info:
-        with _translate_errors():
-            raise TimedOutError()
+    with pytest.raises(AdapterError) as exc_info, _translate_errors():
+        raise TimedOutError()
     assert exc_info.value.kind == ErrorKind.TIMEOUT
 
-    with pytest.raises(AdapterError) as exc_info:
-        with _translate_errors():
-            raise NotFoundError("Track not found")
+    with pytest.raises(AdapterError) as exc_info, _translate_errors():
+        raise NotFoundError("Track not found")
     assert exc_info.value.kind == ErrorKind.UNAVAILABLE
     assert exc_info.value.status_code == 404
 
-    with pytest.raises(AdapterError) as exc_info:
-        with _translate_errors():
-            raise BadRequestError("Bad request")
+    with pytest.raises(AdapterError) as exc_info, _translate_errors():
+        raise BadRequestError("Bad request")
     assert exc_info.value.kind == ErrorKind.UNKNOWN
 
-    with pytest.raises(AdapterError) as exc_info:
-        with _translate_errors():
-            raise YandexMusicError("Generic error")
+    with pytest.raises(AdapterError) as exc_info, _translate_errors():
+        raise YandexMusicError("Generic error")
     assert exc_info.value.kind == ErrorKind.UNKNOWN
 
 
@@ -258,3 +254,27 @@ def test_adapter_get_album(mock_client_cls):
     assert alb.tracks is not None
     assert len(alb.tracks) == 1
     assert alb.tracks[0].title == "Album Track"
+
+
+@patch("services.music.yandex.Client")
+def test_yandex_user_library_raises_adapter_error(mock_client_cls):
+    import pytest
+    from yandex_music.exceptions import UnauthorizedError
+
+    from services.music.base import AdapterError
+    from services.music.dto import ErrorKind
+
+    mock_client = MagicMock()
+    mock_client_cls.return_value.init.return_value = mock_client
+    mock_client.users_playlists_list.side_effect = UnauthorizedError("expired")
+    mock_client.users_likes_tracks.side_effect = UnauthorizedError("expired")
+
+    adapter = YandexMusicAdapter(token="tok")
+
+    with pytest.raises(AdapterError) as exc_pl:
+        adapter.get_user_playlists()
+    assert exc_pl.value.kind is ErrorKind.AUTH_FAILED
+
+    with pytest.raises(AdapterError) as exc_fav:
+        adapter.get_user_favorites()
+    assert exc_fav.value.kind is ErrorKind.AUTH_FAILED

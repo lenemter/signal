@@ -6,10 +6,11 @@ type RecentTracksProps = {
     currentTrackId: string | null
     services: Service[]
     onPlay: (track: Track, queue: Track[]) => void
+    onRemove?: (track: Track) => void
     onOpenSources: () => void
 }
 
-function RecentTracks({ tracks, currentTrackId, services, onPlay, onOpenSources }: RecentTracksProps) {
+function RecentTracks({ tracks, currentTrackId, services, onPlay, onRemove, onOpenSources }: RecentTracksProps) {
     const playable = tracks.filter((track) => !track.unavailable);
 
     return (
@@ -32,6 +33,8 @@ function RecentTracks({ tracks, currentTrackId, services, onPlay, onOpenSources 
                             isPlaying={track.id === currentTrackId}
                             services={services}
                             onPlay={(item) => onPlay(item, playable)}
+                            onRemove={onRemove}
+                            removeTitle="Убрать из недавних"
                             onUnavailableClick={onOpenSources}
                         />
                     ))}

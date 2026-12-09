@@ -4,8 +4,8 @@ import hashlib
 import hmac
 import mimetypes
 import time
+from collections.abc import Generator
 from pathlib import Path
-from typing import Generator
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request, status
@@ -14,58 +14,49 @@ from fastapi.responses import StreamingResponse
 from app.config import settings
 
 
-def create_stream_signature(upload_id: int, user_id: int, expires_in: int | None = None) -> str:
-    """Create a time-limited HMAC signature for streaming without Authorization headers."""
+def _create_hmac_signature(payload_body: str, expires_in: int | None = None) -> str:
     if expires_in is None:
         expires_in = settings.STREAM_SIGNATURE_EXPIRE_SECONDS
     expires_at = int(time.time()) + expires_in
-    payload = f"{upload_id}:{user_id}:{expires_at}"
+    payload = f"{payload_body}:{expires_at}"
     digest = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{expires_at}.{digest}"
+
+
+def _verify_hmac_signature(payload_body: str, sig_str: str) -> bool:
+    try:
+        parts = sig_str.strip().split(".")
+        if len(parts) != 2:
+            return False
+        expires_at_str, digest = parts
+        expires_at = int(expires_at_str)
+        if expires_at < int(time.time()):
+            return False
+        payload = f"{payload_body}:{expires_at}"
+        expected = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(digest, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def create_stream_signature(upload_id: int, user_id: int, expires_in: int | None = None) -> str:
+    """Create a time-limited HMAC signature for streaming without Authorization headers."""
+    return _create_hmac_signature(f"{upload_id}:{user_id}", expires_in=expires_in)
 
 
 def verify_stream_signature(upload_id: int, user_id: int, sig_str: str) -> bool:
     """Verify that the stream signature is valid and has not expired."""
-    try:
-        parts = sig_str.strip().split(".")
-        if len(parts) != 2:
-            return False
-        expires_at_str, digest = parts
-        expires_at = int(expires_at_str)
-        if expires_at < int(time.time()):
-            return False
-        payload = f"{upload_id}:{user_id}:{expires_at}"
-        expected = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(digest, expected)
-    except Exception:
-        return False
+    return _verify_hmac_signature(f"{upload_id}:{user_id}", sig_str)
 
 
 def create_service_stream_signature(service: str, service_id: str, user_id: int, expires_in: int | None = None) -> str:
     """Create a time-limited HMAC signature for external service streaming without Authorization headers."""
-    if expires_in is None:
-        expires_in = settings.STREAM_SIGNATURE_EXPIRE_SECONDS
-    expires_at = int(time.time()) + expires_in
-    payload = f"{service.lower()}:{service_id}:{user_id}:{expires_at}"
-    digest = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
-    return f"{expires_at}.{digest}"
+    return _create_hmac_signature(f"{service.lower()}:{service_id}:{user_id}", expires_in=expires_in)
 
 
 def verify_service_stream_signature(service: str, service_id: str, user_id: int, sig_str: str) -> bool:
     """Verify that the service stream signature is valid and has not expired."""
-    try:
-        parts = sig_str.strip().split(".")
-        if len(parts) != 2:
-            return False
-        expires_at_str, digest = parts
-        expires_at = int(expires_at_str)
-        if expires_at < int(time.time()):
-            return False
-        payload = f"{service.lower()}:{service_id}:{user_id}:{expires_at}"
-        expected = hmac.new(settings.SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(digest, expected)
-    except Exception:
-        return False
+    return _verify_hmac_signature(f"{service.lower()}:{service_id}:{user_id}", sig_str)
 
 
 def range_stream_response(
@@ -101,7 +92,7 @@ def range_stream_response(
     range_header = request.headers.get("range")
 
     if not range_header:
-        def iter_full() -> Generator[bytes, None, None]:
+        def iter_full() -> Generator[bytes]:
             with open(path, "rb") as f:
                 while chunk := f.read(64 * 1024):
                     yield chunk
@@ -130,7 +121,7 @@ def range_stream_response(
             end = file_size - 1
         if start > end or start >= file_size or start < 0:
             raise ValueError("Invalid range values")
-    except Exception:
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
             detail="Requested range not satisfiable",
@@ -139,7 +130,7 @@ def range_stream_response(
 
     content_length = end - start + 1
 
-    def iter_range() -> Generator[bytes, None, None]:
+    def iter_range() -> Generator[bytes]:
         with open(path, "rb") as f:
             f.seek(start)
             remaining = content_length

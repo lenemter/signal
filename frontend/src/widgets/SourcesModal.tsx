@@ -31,6 +31,8 @@ function SourcesModal({ services, onUpdate, onClose, asPage = false }: SourcesMo
     const [usesHeadersLink, setUsesHeadersLink] = useState(false);
     const linkAttempt = useRef(0);
 
+    const closeModalRef = useRef<() => void>(() => {});
+
     function closeModal() {
         if (isClosing) {
             return;
@@ -40,14 +42,18 @@ function SourcesModal({ services, onUpdate, onClose, asPage = false }: SourcesMo
     }
 
     useEffect(() => {
+        closeModalRef.current = closeModal;
+    });
+
+    useEffect(() => {
         function handleKey(event: KeyboardEvent) {
             if (event.key === "Escape") {
-                closeModal();
+                closeModalRef.current();
             }
         }
         document.addEventListener("keydown", handleKey);
         return () => document.removeEventListener("keydown", handleKey);
-    });
+    }, []);
 
     async function toggleService(service: Service) {
         setLoadingService(service.id);

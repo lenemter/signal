@@ -21,6 +21,8 @@ export function trackFromRead(item: TrackRead): Track {
         id: item.track_key ?? item.service + ":" + item.service_id,
         title: item.title,
         artist: getArtist(item),
+        artists: item.artists && item.artists.length > 0 ? item.artists : undefined,
+        artistIds: item.artist_ids && item.artist_ids.length > 0 ? item.artist_ids : undefined,
         cover: cover || fallbackCover(item.service_id),
         duration: item.duration,
         sources: item.sources.length > 0 ? item.sources : [item.source],

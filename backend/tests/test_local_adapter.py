@@ -18,11 +18,14 @@ def test_search_by_title_and_artist():
 
 def test_track_fields():
     t = LocalFilesAdapter(UPLOADS).get_track("1")
+    assert t is not None
     assert t.service == Service.LOCAL
     assert t.duration_ms == 120000
     assert t.direct_audio_url == "/api/uploads/1/stream?sig=x"
     assert t.artwork_url == "template:2"
-    assert LocalFilesAdapter(UPLOADS).get_track("2").duration_ms is None
+    t2 = LocalFilesAdapter(UPLOADS).get_track("2")
+    assert t2 is not None
+    assert t2.duration_ms is None
 
 
 def test_unsupported_types_and_empty_query():

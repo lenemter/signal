@@ -1,5 +1,27 @@
 import type { Service, User } from "./types.ts";
-import type { MusicSearchResponse, PlaybackInfo, PlaylistRead, ServiceConnection, ServiceItem, TrackRead, DeviceCode } from "./music/types.ts";
+import type {
+    AlbumRead,
+    ArtistProfileRead,
+    ArtistRadioResponse,
+    DeviceCode,
+    MusicSearchResponse,
+    MyFavoritesResponse,
+    MyPlaylistsResponse,
+    PlaybackInfo,
+    PlaylistPlayRead,
+    PlaylistRead,
+    RecommendationFeedbackRequest,
+    RecommendationFeedbackResponse,
+    ServiceConnection,
+    ServiceId,
+    ServiceItem,
+    TrackRead,
+    TrackRef,
+    TrackTrimRead,
+    UserPlaylistRead,
+    WaveNextResponse,
+    WaveResponse,
+} from "./music/types.ts";
 
 const TOKENS_KEY = "signal-tokens";
 const USER_KEY = "signal-user";
@@ -163,8 +185,8 @@ export async function fetchMe(): Promise<User | null> {
 }
 
 export async function login(email: string, password: string, name?: string) {
-    const data = await postJson("/api/auth/token/", { email, password });
-    saveTokens({ access: String(data.access), refresh: String(data.refresh) });
+    const data = await postJson("/api/auth/token", { email, password });
+    saveTokens({ access: String(data.access_token), refresh: String(data.refresh_token) });
     const user: User = { name: name || email.split("@")[0], email };
     saveUser(user);
 
@@ -173,28 +195,45 @@ export async function login(email: string, password: string, name?: string) {
 }
 
 export async function register(email: string, name: string, password: string) {
-    await postJson("/api/auth/register/", { email, display_name: name, password });
+    await postJson("/api/auth/register", { email, display_name: name, password });
     return login(email, password, name);
 }
 
 let currentRefresh: Promise<boolean> | null = null;
+const authExpiredListeners = new Set<() => void>();
+
+export function subscribeAuthExpired(listener: () => void) {
+    authExpiredListeners.add(listener);
+    return () => {
+        authExpiredListeners.delete(listener);
+    };
+}
+
+function notifyAuthExpired() {
+    logout();
+    authExpiredListeners.forEach((listener) => listener());
+}
 
 async function requestNewTokens() {
     const tokens = loadTokens();
     if (tokens === null) {
+        if (loadUser() !== null) {
+            notifyAuthExpired();
+        }
         return false;
     }
 
     try {
-        const data = await sendRequest("/api/auth/token/refresh/", {
+        const data = await sendRequest("/api/auth/token/refresh", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ refresh: tokens.refresh }),
+            body: JSON.stringify({ refresh_token: tokens.refresh }),
         });
-        saveTokens({ access: String(data.access), refresh: String(data.refresh ?? tokens.refresh) });
+        saveTokens({ access: String(data.access_token), refresh: String(data.refresh_token ?? tokens.refresh) });
         return true;
     } catch (error) {
         if (error instanceof ApiError && (error.status === 400 || error.status === 401 || error.status === 422)) {
+            notifyAuthExpired();
             return false;
         }
         return true;
@@ -269,6 +308,24 @@ export async function pollDeviceLink(service: string, deviceCode: string): Promi
     return postJson(`/api/services/${service}/oauth/poll-token`, { device_code: deviceCode });
 }
 
+export async function fetchSpotifyOAuthConfig(): Promise<{ has_server_client: boolean; client_id: string | null }> {
+    return requestJson("/api/services/spotify/oauth/config");
+}
+
+export async function exchangeSpotifyCode(params: {
+    code: string
+    code_verifier: string
+    redirect_uri: string
+    client_id?: string
+}): Promise<{ status: string; service: string; account_name: string }> {
+    return postJson("/api/services/spotify/oauth/exchange", params);
+}
+
+export async function fetchSpotifyToken(): Promise<string> {
+    const data: { access_token: string } = await requestJson("/api/services/spotify/token");
+    return data.access_token;
+}
+
 // ================= MUSIC & SEARCH =================
 
 export type SearchMusicParams = {
@@ -276,14 +333,16 @@ export type SearchMusicParams = {
     services?: string[]
     types?: string[]
     limit?: number
+    offset?: number
 }
 
-export async function searchMusic({ query, services, types, limit = 10 }: SearchMusicParams): Promise<MusicSearchResponse> {
+export async function searchMusic({ query, services, types, limit = 10, offset = 0 }: SearchMusicParams): Promise<MusicSearchResponse> {
     const params = new URLSearchParams();
     params.set("q", query);
     if (services && services.length > 0) params.set("services", services.join(","));
     if (types && types.length > 0) params.set("types", types.join(","));
     if (limit) params.set("limit", String(limit));
+    if (offset > 0) params.set("offset", String(offset));
 
     return requestJson(`/api/music/search?${params.toString()}`);
 }
@@ -296,7 +355,7 @@ export async function fetchPlayback(service: string, serviceId: string): Promise
     return requestJson(`/api/music/playback/${service}/${encodeURIComponent(serviceId)}`);
 }
 
-export async function fetchMyPlaylists(): Promise<PlaylistRead[]> {
+export async function fetchMyPlaylists(): Promise<MyPlaylistsResponse> {
     return requestJson("/api/music/me/playlists");
 }
 
@@ -304,7 +363,127 @@ export async function fetchServicePlaylist(service: string, serviceId: string): 
     return requestJson(`/api/music/playlists/${service}/${encodeURIComponent(serviceId)}`);
 }
 
-export async function fetchFavorites(): Promise<TrackRead[]> {
+export async function fetchServiceAlbum(service: string, serviceId: string): Promise<AlbumRead> {
+    return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}`);
+}
+
+export async function fetchArtistProfile(params: {
+    service?: ServiceId
+    serviceId?: string
+    name?: string
+    services?: ServiceId[]
+}): Promise<ArtistProfileRead> {
+    const query = new URLSearchParams();
+    if (params.name) {
+        query.set("name", params.name);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    const qs = query.toString();
+    if (params.service && params.serviceId) {
+        return requestJson(
+            `/api/music/artists/${encodeURIComponent(params.service)}/${encodeURIComponent(params.serviceId)}/profile${qs ? `?${qs}` : ""}`,
+        );
+    }
+    return requestJson(`/api/music/artists/lookup/profile?${qs}`);
+}
+
+export async function fetchArtistRadio(params: {
+    name: string
+    sources?: { service: ServiceId, serviceId: string }[]
+    seedTracks?: { service: ServiceId, serviceId: string }[]
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        name: params.name,
+        limit: String(params.limit ?? 20),
+    });
+    for (const src of params.sources ?? []) {
+        query.append("source", `${src.service}:${src.serviceId}`);
+    }
+    for (const seed of params.seedTracks ?? []) {
+        query.append("seed_track", `${seed.service}:${seed.serviceId}`);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/artists/radio?${query.toString()}`);
+}
+
+export async function fetchTrackRadio(params: {
+    service: ServiceId
+    serviceId: string
+    title?: string
+    artist?: string
+    services?: ServiceId[]
+    exclude?: string[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        service: params.service,
+        service_id: params.serviceId,
+        limit: String(params.limit ?? 20),
+    });
+    if (params.title) {
+        query.set("title", params.title);
+    }
+    if (params.artist) {
+        query.set("artist", params.artist);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    for (const key of params.exclude ?? []) {
+        query.append("exclude", key);
+    }
+    return requestJson(`/api/music/tracks/radio?${query.toString()}`);
+}
+
+export async function fetchMyAlbums(): Promise<AlbumRead[]> {
+    return requestJson("/api/music/me/albums");
+}
+
+export async function saveAlbumToLibrary(
+    service: string,
+    serviceId: string,
+    meta?: {
+        title?: string
+        subtitle?: string
+        artist?: string | null
+        year?: number | null
+        cover?: string | null
+        tracks_count?: number | null
+        external_url?: string | null
+    },
+): Promise<AlbumRead> {
+    return requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}/library`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(meta ?? {}),
+    });
+}
+
+export async function removeAlbumFromLibrary(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/music/albums/${service}/${encodeURIComponent(serviceId)}/library`, {
+        method: "DELETE",
+    });
+}
+
+export async function hideServicePlaylist(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/music/playlists/${service}/${encodeURIComponent(serviceId)}/hide`, { method: "POST" });
+}
+
+export async function unhideServicePlaylist(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/music/playlists/${service}/${encodeURIComponent(serviceId)}/hide`, { method: "DELETE" });
+}
+
+export async function fetchFavorites(): Promise<MyFavoritesResponse> {
     return requestJson("/api/music/me/favorites?limit=100");
 }
 
@@ -319,7 +498,6 @@ export type UserFileRead = {
     size: number
     audio_url: string
     cover_url: string | null
-    cover: string | null
     is_edited: boolean
     created_at: string
 }
@@ -394,4 +572,139 @@ export async function unlikeTrack(service: string, serviceId: string): Promise<L
 
 export async function connectYouTubeWithHeaders(headers: Record<string, string>): Promise<void> {
     await postJson("/api/services/youtube/connect", { auth_json: JSON.stringify(headers) });
+}
+
+// ================= USER PLAYLISTS =================
+
+export async function fetchUserPlaylists(): Promise<UserPlaylistRead[]> {
+    return requestJson("/api/playlists");
+}
+
+export async function fetchUserPlaylistTracks(playlistId: string, offset: number, limit: number): Promise<TrackRead[]> {
+    return requestJson(`/api/playlists/${encodeURIComponent(playlistId)}/tracks?offset=${offset}&limit=${limit}`);
+}
+
+export async function createUserPlaylist(name: string, tracks: TrackRef[] = []): Promise<UserPlaylistRead> {
+    return requestJson("/api/playlists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, tracks }),
+    });
+}
+
+export async function renameUserPlaylist(playlistId: string, name: string): Promise<UserPlaylistRead> {
+    return requestJson(`/api/playlists/${encodeURIComponent(playlistId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+    });
+}
+
+export async function deleteUserPlaylist(playlistId: string): Promise<void> {
+    await requestJson(`/api/playlists/${encodeURIComponent(playlistId)}`, { method: "DELETE" });
+}
+
+export async function addTrackToUserPlaylist(playlistId: string, track: TrackRef): Promise<UserPlaylistRead> {
+    return requestJson(`/api/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(track),
+    });
+}
+
+export async function removeTrackFromUserPlaylist(playlistId: string, service: string, serviceId: string): Promise<UserPlaylistRead> {
+    return requestJson(`/api/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(service)}/${encodeURIComponent(serviceId)}`, {
+        method: "DELETE",
+    });
+}
+
+// ================= HISTORY =================
+
+export async function fetchListeningHistory(offset = 0, limit = 100): Promise<TrackRead[]> {
+    return requestJson(`/api/history/tracks?offset=${offset}&limit=${limit}`);
+}
+
+export async function recordTrackPlay(track: TrackRef): Promise<void> {
+    await postJson("/api/history/tracks", track);
+}
+
+export async function deleteTrackFromHistory(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/history/tracks/${encodeURIComponent(service)}/${encodeURIComponent(serviceId)}`, {
+        method: "DELETE",
+    });
+}
+
+export async function clearListeningHistory(): Promise<void> {
+    await requestJson("/api/history/tracks", {
+        method: "DELETE",
+    });
+}
+
+export async function fetchPlaylistPlays(): Promise<PlaylistPlayRead[]> {
+    return requestJson("/api/history/playlists");
+}
+
+export async function recordPlaylistPlay(playlistId: string): Promise<PlaylistPlayRead> {
+    return postJson("/api/history/playlists", { playlist_id: playlistId });
+}
+
+// ================= TRIMS =================
+
+export async function fetchTrackTrims(): Promise<TrackTrimRead[]> {
+    return requestJson("/api/trims");
+}
+
+export async function upsertTrackTrim(service: string, serviceId: string, start: number, end: number): Promise<TrackTrimRead> {
+    return requestJson(`/api/trims/${encodeURIComponent(service)}/${encodeURIComponent(serviceId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start, end }),
+    });
+}
+
+export async function deleteTrackTrim(service: string, serviceId: string): Promise<void> {
+    await requestJson(`/api/trims/${encodeURIComponent(service)}/${encodeURIComponent(serviceId)}`, {
+        method: "DELETE",
+    });
+}
+
+// ================= RECOMMENDATIONS =================
+
+export async function fetchDailyWave(limit = 30, refresh = false): Promise<WaveResponse> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (refresh) {
+        params.set("refresh", "true");
+    }
+    return requestJson(`/api/recommendations/wave?${params.toString()}`);
+}
+
+export async function fetchNextWaveTracks(options: {
+    limit?: number
+    exclude?: string[]
+    seedService?: ServiceId
+    seedServiceId?: string
+} = {}): Promise<WaveNextResponse> {
+    const params = new URLSearchParams({ limit: String(options.limit ?? 15) });
+    if (options.exclude) {
+        for (const key of options.exclude) {
+            params.append("exclude", key);
+        }
+    }
+    if (options.seedService) {
+        params.set("seed_service", options.seedService);
+    }
+    if (options.seedServiceId) {
+        params.set("seed_service_id", options.seedServiceId);
+    }
+    return requestJson(`/api/recommendations/next?${params.toString()}`);
+}
+
+export async function fetchSimilarTracks(service: ServiceId, serviceId: string, limit = 20): Promise<TrackRead[]> {
+    return requestJson(`/api/recommendations/similar/${encodeURIComponent(service)}/${encodeURIComponent(serviceId)}?limit=${limit}`);
+}
+
+export async function sendRecommendationFeedback(
+    payload: RecommendationFeedbackRequest,
+): Promise<RecommendationFeedbackResponse> {
+    return postJson("/api/recommendations/feedback", payload);
 }

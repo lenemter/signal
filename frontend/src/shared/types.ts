@@ -14,6 +14,8 @@ export type Track = {
     id: string
     title: string
     artist: string
+    artists?: string[]
+    artistIds?: string[]
     cover: string
     duration: number
     sources: string[]

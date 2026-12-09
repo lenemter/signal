@@ -64,8 +64,6 @@ def test_login_json_success(client: TestClient):
     response = client.post("/api/auth/token", json=login_payload)
     assert response.status_code == 200
     data = response.json()
-    assert "access" in data
-    assert "refresh" in data
     assert "access_token" in data
     assert "refresh_token" in data
     assert data["token_type"] == "bearer"
@@ -158,16 +156,16 @@ def test_token_refresh(client: TestClient):
         "/api/auth/token",
         json={"email": "refresh@example.com", "password": "password12345"},
     )
-    refresh_token = login_res.json()["refresh"]
+    refresh_token = login_res.json()["refresh_token"]
 
     # Refresh token
     refresh_res = client.post(
         "/api/auth/token/refresh",
-        json={"refresh": refresh_token},
+        json={"refresh_token": refresh_token},
     )
     assert refresh_res.status_code == 200
     data = refresh_res.json()
-    new_access_token = data["access"]
+    new_access_token = data["access_token"]
     assert new_access_token
 
     # Verify new token works on /api/auth/me
@@ -190,10 +188,10 @@ def test_token_refresh_with_access_token_fails(client: TestClient):
         "/api/auth/token",
         json={"email": "failrefresh@example.com", "password": "password12345"},
     )
-    access_token = login_res.json()["access"]
+    access_token = login_res.json()["access_token"]
 
     refresh_res = client.post(
         "/api/auth/token/refresh",
-        json={"refresh": access_token},
+        json={"refresh_token": access_token},
     )
     assert refresh_res.status_code == 401

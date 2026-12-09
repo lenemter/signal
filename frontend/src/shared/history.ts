@@ -1,72 +1,119 @@
+import {
+    deleteTrackFromHistory,
+    fetchListeningHistory,
+    fetchPlaylistPlays,
+    loadUser,
+    recordPlaylistPlay,
+    recordTrackPlay,
+} from "./api.ts";
+import { trackFromRead } from "./music/convert.ts";
+import { createSyncedStore, useSyncedStore } from "./syncedStore.ts";
+import { getTrackKey, snapshotTrack, toTrackRef } from "./track.ts";
 import type { Track } from "./types.ts";
-import { loadUser } from "./api.ts";
-import { getTrackKey } from "./favorites.ts";
 
-type HistoryEntry = {
-    key: string
-    track: Track
-    playedAt: number
-}
-
-const HISTORY_KEY = "signal-history";
-const PLAYLIST_PLAYS_KEY = "signal-playlist-plays";
 const MAX_HISTORY = 100;
 
-const listeners = new Set<() => void>();
+const tracksStore = createSyncedStore<Track[]>(() => []);
+const playsStore = createSyncedStore<Record<string, number>>(() => ({}));
 
-function storageKey(name: string) {
-    return name + ":" + (loadUser()?.email ?? "guest");
-}
+let pendingTracks: Track[] = [];
+let pendingPlays: Record<string, number> = {};
 
-function read<T>(name: string, fallback: T): T {
-    try {
-        const text = localStorage.getItem(storageKey(name));
-        return text === null ? fallback : JSON.parse(text);
-    } catch {
-        return fallback;
+function mergeTracks(head: Track[], tail: Track[]): Track[] {
+    const seen = new Set(head.map(getTrackKey));
+    const merged = [...head];
+    for (const track of tail) {
+        const key = getTrackKey(track);
+        if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(track);
+        }
     }
-}
-
-function write(name: string, value: unknown) {
-    try {
-        localStorage.setItem(storageKey(name), JSON.stringify(value));
-    } catch {
-        return;
-    }
-    listeners.forEach((listener) => listener());
+    return merged.slice(0, MAX_HISTORY);
 }
 
 export function subscribeHistory(listener: () => void) {
-    listeners.add(listener);
+    const stopTracks = tracksStore.subscribe(listener);
+    const stopPlays = playsStore.subscribe(listener);
     return () => {
-        listeners.delete(listener);
+        stopTracks();
+        stopPlays();
     };
 }
 
-export function getHistory(): Track[] {
-    const entries = read<HistoryEntry[]>(HISTORY_KEY, []);
-    return Array.isArray(entries) ? entries.map((entry) => entry.track) : [];
+export function syncHistory(): Promise<void> {
+    return Promise.all([
+        tracksStore.sync(async () => {
+            pendingTracks = [];
+            const items = await fetchListeningHistory();
+            const fetched = items.map((item) => snapshotTrack(trackFromRead(item)));
+            return pendingTracks.length > 0 ? mergeTracks(pendingTracks, fetched) : fetched;
+        }),
+        playsStore.sync(async () => {
+            pendingPlays = {};
+            const items = await fetchPlaylistPlays();
+            const map: Record<string, number> = {};
+            for (const item of items) {
+                const time = Date.parse(item.played_at);
+                map[item.playlist_id] = Number.isNaN(time) ? Date.now() : time;
+            }
+            return { ...map, ...pendingPlays };
+        }),
+    ]).then(() => undefined);
+}
+
+export function clearHistoryCache() {
+    pendingTracks = [];
+    pendingPlays = {};
+    tracksStore.clear();
+    playsStore.clear();
+}
+
+export const getHistory = tracksStore.get;
+
+export function useHistoryTracks() {
+    return useSyncedStore(tracksStore);
 }
 
 export function addToHistory(track: Track) {
-    if (!track.service || !track.serviceId) {
+    if (!loadUser()) {
         return;
     }
-    const key = getTrackKey(track);
-    const entries = read<HistoryEntry[]>(HISTORY_KEY, []).filter((entry) => entry.key !== key);
-    const snapshot: Track = { ...track };
-    delete snapshot.liked;
-    delete snapshot.unavailable;
-    if (track.service === "local") {
-        delete snapshot.audioUrl;
+    const ref = toTrackRef(track);
+    if (!ref) {
+        return;
     }
-    write(HISTORY_KEY, [{ key, track: snapshot, playedAt: Date.now() }, ...entries].slice(0, MAX_HISTORY));
+    const entry = snapshotTrack(track);
+    const key = getTrackKey(entry);
+    pendingTracks = [entry, ...pendingTracks.filter((item) => getTrackKey(item) !== key)].slice(0, MAX_HISTORY);
+    tracksStore.set(mergeTracks([entry], tracksStore.get()));
+
+    recordTrackPlay(ref).catch(() => undefined);
 }
 
-export function getPlaylistPlays(): Record<string, number> {
-    return read<Record<string, number>>(PLAYLIST_PLAYS_KEY, {});
+export async function removeFromHistory(track: Track): Promise<void> {
+    const key = getTrackKey(track);
+    pendingTracks = pendingTracks.filter((item) => getTrackKey(item) !== key);
+    tracksStore.set(tracksStore.get().filter((item) => getTrackKey(item) !== key));
+    if (!loadUser() || !track.service || !track.serviceId) {
+        return;
+    }
+    await deleteTrackFromHistory(track.service, track.serviceId);
+}
+
+export const getPlaylistPlays = playsStore.get;
+
+export function usePlaylistPlays() {
+    return useSyncedStore(playsStore);
 }
 
 export function markPlaylistPlayed(playlistId: string) {
-    write(PLAYLIST_PLAYS_KEY, { ...getPlaylistPlays(), [playlistId]: Date.now() });
+    if (!loadUser()) {
+        return;
+    }
+    const playedAt = Date.now();
+    pendingPlays[playlistId] = playedAt;
+    playsStore.set({ ...playsStore.get(), [playlistId]: playedAt });
+
+    recordPlaylistPlay(playlistId).catch(() => undefined);
 }

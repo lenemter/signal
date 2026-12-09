@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { Track } from "../types.ts";
 import { createEngine, prefetchSource, resolveSource } from "./source.ts";
+import { getPlayerProgress, setPlayerProgress } from "./progressStore.ts";
+import { startTrimFadeLoop } from "./trimFade.ts";
 import { getTrim } from "./trims.ts";
 import type { Trim } from "./trims.ts";
 import type { EngineEvents, PlayerEngine } from "./types.ts";
 
 export type RepeatMode = "off" | "one"
 
-const UPCOMING_COUNT = 3;
+export type PlaybackEvent = {
+    type: "start" | "complete" | "skip"
+    track: Track
+    listenedSeconds: number
+}
 
-const TRIM_FADE_SECONDS = 1.5;
-const FADE_TICK_MS = 50;
+const UPCOMING_COUNT = 3;
 
 function shuffleTracks(tracks: Track[]) {
     const result = [...tracks];
@@ -49,9 +54,12 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     const [index, setIndex] = useState(initialIndex);
     const [isPlaying, setIsPlaying] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
-    const [currentTime, setCurrentTime] = useState(0);
-    const [duration, setDuration] = useState(initialQueue[initialIndex]?.duration ?? 0);
     const [volume, setVolumeState] = useState(loadVolume);
+
+    useEffect(() => {
+        setPlayerProgress(0, initialQueue[initialIndex]?.duration ?? 0);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const [isShuffle, setIsShuffle] = useState(false);
     const [repeat, setRepeat] = useState<RepeatMode>("off");
     const [error, setError] = useState("");
@@ -66,6 +74,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     const originalOrderRef = useRef<Track[]>(initialQueue);
     const trimPreviewRef = useRef<Trim | null | undefined>(undefined);
     const trimHoldRef = useRef(false);
+    const onPlaybackEventRef = useRef<((event: PlaybackEvent) => void) | null>(null);
 
     function effectiveTrim(track: Track | undefined): Trim | null {
         return trimPreviewRef.current !== undefined ? trimPreviewRef.current : getTrim(track);
@@ -78,7 +87,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         lastTimeRef.current = { ...lastTimeRef.current, time: seconds, stamp: performance.now() };
         pendingSeekRef.current = { target: seconds, until: Date.now() + 1500 };
         engineRef.current?.seek(seconds);
-        setCurrentTime(seconds);
+        setPlayerProgress(seconds);
     }
 
     function withUpcoming(list: Track[], trackIndex: number) {
@@ -104,46 +113,29 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
 
         setQueue(list);
         setIndex(trackIndex);
-        setCurrentTime(0);
-        setDuration(track.duration);
+        setPlayerProgress(0, track.duration);
         setIsPlaying(false);
         setError("");
         setExternalUrl(undefined);
         setIsLoading(true);
+        onPlaybackEventRef.current?.({ type: "start", track, listenedSeconds: 0 });
 
         let trimEndFired = false;
         let isEnginePlaying = false;
-        let appliedVolume = -1;
 
         clearInterval(fadeTimerRef.current);
         lastTimeRef.current = { time: 0, stamp: performance.now(), total: track.duration };
-        fadeTimerRef.current = setInterval(() => {
-            const engine = engineRef.current;
-            if (!isActual()) {
-                return;
-            }
-            if (!engine) {
-                return;
-            }
-            let factor = 1;
-            const trim = effectiveTrim(track);
-            const last = lastTimeRef.current;
-            if (trim && isEnginePlaying && !trimHoldRef.current) {
-                const now = last.time + (performance.now() - last.stamp) / 1000;
-                const fade = Math.min(TRIM_FADE_SECONDS, (trim.end - trim.start) / 4);
-                if (trim.start > 0.05) {
-                    factor = Math.min(factor, Math.max(0, Math.min(1, (now - trim.start) / fade)));
-                }
-                if (last.total > 0 && trim.end < last.total - 0.05) {
-                    factor = Math.min(factor, Math.max(0, Math.min(1, (trim.end - now) / fade)));
-                }
-            }
-            const volume = volumeRef.current * factor;
-            if (Math.abs(volume - appliedVolume) > 0.003) {
-                appliedVolume = volume;
-                engine.setVolume(volume);
-            }
-        }, FADE_TICK_MS);
+        fadeTimerRef.current = startTrimFadeLoop({
+            isActive: isActual,
+            getEngine: () => engineRef.current,
+            getTrim: () => effectiveTrim(track),
+            getBaseVolume: () => volumeRef.current,
+            getPlaybackSnapshot: () => ({
+                ...lastTimeRef.current,
+                isPlaying: isEnginePlaying,
+                isHeld: trimHoldRef.current,
+            }),
+        });
 
         const events: EngineEvents = {
             onTime: (time, total) => {
@@ -154,10 +146,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
                     }
                     pendingSeekRef.current = null;
                     lastTimeRef.current = { time, stamp: performance.now(), total: total > 0 ? total : lastTimeRef.current.total };
-                    setCurrentTime(time);
-                    if (total > 0) {
-                        setDuration(total);
-                    }
+                    setPlayerProgress(time, total > 0 ? total : undefined);
                     const trim = effectiveTrim(track);
                     if (!trim || trimHoldRef.current) {
                         trimEndFired = false;
@@ -229,9 +218,8 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
                 pendingSeekRef.current = { target: trim.start, until: Date.now() + 1500 };
                 lastTimeRef.current = { ...lastTimeRef.current, time: trim.start, stamp: performance.now() };
                 engine.seek(trim.start);
-                setCurrentTime(trim.start);
+                setPlayerProgress(trim.start);
                 engine.setVolume(0);
-                appliedVolume = 0;
             }
             engine.play();
         } catch (err) {
@@ -300,6 +288,13 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function next() {
+        if (currentTrack) {
+            const listened = lastTimeRef.current.time;
+            const skipThreshold = Math.min(20, Math.max(5, (currentTrack.duration || 60) * 0.5));
+            if (listened < skipThreshold) {
+                onPlaybackEventRef.current?.({ type: "skip", track: currentTrack, listenedSeconds: listened });
+            }
+        }
         const nextIndex = getNextIndex();
         if (nextIndex !== null) {
             startTrack(queue, nextIndex);
@@ -311,7 +306,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function prev() {
-        if (currentTime > trackStart() + 3 || queue.length < 2) {
+        if (getPlayerProgress().currentTime > trackStart() + 3 || queue.length < 2) {
             seek(trackStart());
         } else if (index > 0) {
             startTrack(queue, index - 1);
@@ -321,6 +316,13 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function handleEnded() {
+        if (currentTrack) {
+            onPlaybackEventRef.current?.({
+                type: "complete",
+                track: currentTrack,
+                listenedSeconds: lastTimeRef.current.time || currentTrack.duration || 0,
+            });
+        }
         if (repeat === "one") {
             seek(trackStart());
             engineRef.current?.play();
@@ -360,6 +362,10 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         }
     }
 
+    function setOnPlaybackEvent(handler: ((event: PlaybackEvent) => void) | null) {
+        onPlaybackEventRef.current = handler;
+    }
+
     function clearUpcoming() {
         setQueue(withUpcoming(queue.slice(0, index + 1), index));
     }
@@ -396,10 +402,19 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         engineRef.current = null;
         setIsPlaying(false);
         setIsLoading(false);
-        setCurrentTime(0);
+        setPlayerProgress(0);
         if ("mediaSession" in navigator) {
             navigator.mediaSession.metadata = null;
         }
+    }
+
+    function reset(initialQueue: Track[]) {
+        stop();
+        extendRef.current = null;
+        setQueue(initialQueue);
+        setIndex(0);
+        setError("");
+        setExternalUrl(undefined);
     }
 
     useEffect(() => {
@@ -451,8 +466,6 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         currentTrack,
         isPlaying,
         isLoading,
-        currentTime,
-        duration,
         volume,
         isShuffle,
         repeat,
@@ -463,6 +476,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         index,
         isEndless: extendRef.current !== null,
         setExtend,
+        setOnPlaybackEvent,
         setTrimPreview,
         setTrimHold,
         playAt,
@@ -477,6 +491,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         toggleShuffle,
         cycleRepeat,
         stop,
+        reset,
     };
 }
 

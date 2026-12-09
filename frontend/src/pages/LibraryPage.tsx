@@ -2,12 +2,12 @@ import { useRef, useState } from "react";
 import { confirmAction } from "../shared/confirm.ts";
 import type { DragEvent } from "react";
 import Header from "../widgets/Header.tsx";
-import TrackEditModal from "../widgets/TrackEditModal.tsx";
 import Equalizer from "../entities/Equalizer.tsx";
 import { formatTime } from "../shared/format.ts";
 import { deleteUpload } from "../shared/library.ts";
 import { AUDIO_ACCEPT, useUploader } from "../shared/useUploader.ts";
-import type { Service, User, UserFile } from "../shared/types.ts";
+import type { UserFile } from "../shared/types.ts";
+import { useAppContext } from "../shared/AppContext.tsx";
 import UploadIcon from "../shared/icons/upload.svg?react";
 import PencilIcon from "../shared/icons/pencil.svg?react";
 import CloseIcon from "../shared/icons/close.svg?react";
@@ -19,41 +19,45 @@ import LikeButton from "../entities/LikeButton.tsx";
 import { plural, trackCount } from "../shared/format.ts";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import { trackFromFile } from "../shared/music/convert.ts";
+import { getServiceName } from "../shared/music/services.ts";
+import type { ServiceError, ServiceId } from "../shared/music/types.ts";
 import { playedDuration } from "../shared/player/trims.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
-import type { Track } from "../shared/types.ts";
 import PlusIcon from "../shared/icons/plus.svg?react";
 import { EyeIcon, EyeOffIcon } from "../entities/EyeIcons.tsx";
-import { setPlaylistHidden } from "../shared/hiddenPlaylists.ts";
 
 type LibraryPageProps = {
-    user: User
-    services: Service[]
-    files: UserFile[]
-    playingFileId: number | null
-    onFilesChange: (files: UserFile[]) => void
-    onPlay: (file: UserFile) => void
-    onDeleted: (file: UserFile) => void
-    onLogout: () => void
-    onSearch: (query: string) => void
-    onServicesChange: (services: Service[]) => void
     playlists: LibraryPlaylist[]
+    playlistErrors?: ServiceError[]
     isLoadingPlaylists: boolean
     openPlaylistId: string | null
-    currentTrackId: string | null
     onOpenPlaylist: (id: string | null) => void
     onCreatePlaylist: () => void
     onRenamePlaylist: (playlist: LibraryPlaylist) => void
     onDeletePlaylist: (playlist: LibraryPlaylist) => void
-    onPlayTrack: (track: Track, queue: Track[]) => void
-    onOpenSources: () => void
+    onTogglePlaylistHidden: (service: ServiceId, serviceId: string, hidden: boolean) => Promise<void>
+    onEditFile: (file: UserFile) => void
 }
 
 function LibraryPage(props: LibraryPageProps) {
-    const { user, services, files, playingFileId, onFilesChange, onPlay, onDeleted } = props;
-    const { onLogout, onSearch, onServicesChange } = props;
-    const { playlists, isLoadingPlaylists, openPlaylistId, currentTrackId } = props;
-    const { onOpenPlaylist, onCreatePlaylist, onRenamePlaylist, onDeletePlaylist, onPlayTrack, onOpenSources } = props;
+    const {
+        user,
+        services,
+        files,
+        currentTrack,
+        currentTrackId,
+        onFilesChange,
+        onFileDeleted: onDeleted,
+        onLogout,
+        onSearch,
+        onServicesChange,
+        onPlayTrack,
+        onOpenSources,
+    } = useAppContext();
+    const playingFileId = currentTrack.service === "local" ? Number(currentTrack.serviceId) : null;
+    const onPlay = (file: UserFile) => onPlayTrack(trackFromFile(file), files.map(trackFromFile));
+    const { playlists, playlistErrors = [], isLoadingPlaylists, openPlaylistId } = props;
+    const { onOpenPlaylist, onCreatePlaylist, onRenamePlaylist, onDeletePlaylist, onTogglePlaylistHidden, onEditFile } = props;
     const openPlaylist = playlists.find((playlist) => playlist.id === openPlaylistId) ?? null;
     const hasServicePlaylists = playlists.some((playlist) => playlist.kind === "service");
     const visiblePlaylists = playlists.filter((playlist) => !playlist.hidden);
@@ -80,7 +84,7 @@ function LibraryPage(props: LibraryPageProps) {
                         className="playlist-hide-toggle"
                         title={playlist.hidden ? "Показать плейлист" : "Скрыть плейлист"}
                         aria-label={playlist.hidden ? "Показать плейлист «" + playlist.name + "»" : "Скрыть плейлист «" + playlist.name + "»"}
-                        onClick={() => setPlaylistHidden(playlist.id, !playlist.hidden)}
+                        onClick={() => onTogglePlaylistHidden(playlist.service, playlist.serviceId, !playlist.hidden).catch(() => undefined)}
                     >
                         {playlist.hidden ? <EyeIcon size={16}/> : <EyeOffIcon size={16}/>}
                     </button>
@@ -89,7 +93,6 @@ function LibraryPage(props: LibraryPageProps) {
         );
     }
     const uploader = useUploader(files, onFilesChange);
-    const [editingFile, setEditingFile] = useState<UserFile | null>(null);
     const [isDragOver, setIsDragOver] = useState(false);
     const [deleteError, setDeleteError] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
@@ -119,10 +122,6 @@ function LibraryPage(props: LibraryPageProps) {
         } catch (err) {
             setDeleteError(file.name + ": " + (err instanceof Error ? err.message : "не удалось удалить"));
         }
-    }
-
-    function handleSaved(updated: UserFile) {
-        onFilesChange(files.map((item) => (item.id === updated.id ? updated : item)));
     }
 
     return (
@@ -183,6 +182,11 @@ function LibraryPage(props: LibraryPageProps) {
                     <h2>Плейлисты</h2>
                     {isLoadingPlaylists && <span className="mono">обновляем из сервисов…</span>}
                 </div>
+                {!isLoadingPlaylists && playlistErrors.map((item) => (
+                    <p key={item.service} className="search-note error">
+                        {getServiceName(item.service)}: {item.message}
+                    </p>
+                ))}
                 <div className="playlist-grid">
                     {visiblePlaylists.map(renderPlaylistCard)}
                     {isLoadingPlaylists && !hasServicePlaylists && [0, 1, 2].map((index) => (
@@ -270,7 +274,7 @@ function LibraryPage(props: LibraryPageProps) {
                                     title="Изменить название, исполнителя и обложку"
                                     onClick={(event) => {
                                         event.stopPropagation();
-                                        setEditingFile(file);
+                                        onEditFile(file);
                                     }}
                                 >
                                     <PencilIcon/>
@@ -290,14 +294,6 @@ function LibraryPage(props: LibraryPageProps) {
                     </ol>
                 )}
             </section>
-            )}
-
-            {editingFile && (
-                <TrackEditModal
-                    file={editingFile}
-                    onSaved={handleSaved}
-                    onClose={() => setEditingFile(null)}
-                />
             )}
         </main>
     )

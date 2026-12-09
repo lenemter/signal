@@ -18,28 +18,55 @@ export function seededShuffle<T>(items: T[], seedText: string) {
     return result;
 }
 
-export function createWaveStream(tracks: Track[], seed: string, recentTracks: Track[] = []) {
+export type WaveStreamOptions = {
+    onLowBuffer?: (seenKeys: string[]) => void
+}
+
+export function createWaveStream(
+    initialTracks: Track[],
+    seed: string,
+    recentTracks: Track[] = [],
+    options?: WaveStreamOptions,
+) {
+    let pool = [...initialTracks];
     let round = 0;
-    let order = [...tracks];
+    let order = [...pool];
     let cursor = 0;
-    const avoidCount = Math.min(3, Math.max(0, tracks.length - 1));
+    const avoidCount = Math.min(3, Math.max(0, pool.length - 1));
     const recentKeys: string[] = avoidCount > 0 ? recentTracks.map(getTrackKey).slice(-avoidCount) : [];
+    const seenKeys = new Set<string>(recentTracks.map(getTrackKey));
     if (recentKeys.length > 0) {
         nextRound();
     }
 
     function nextRound() {
         round += 1;
-        const shuffled = seededShuffle(tracks, seed + ":" + round);
+        const shuffled = seededShuffle(pool, seed + ":" + round);
         const fresh = shuffled.filter((track) => !recentKeys.includes(getTrackKey(track)));
         const repeated = shuffled.filter((track) => recentKeys.includes(getTrackKey(track)));
         order = [...fresh, ...repeated];
         cursor = 0;
     }
 
+    function appendTracks(newTracks: Track[]) {
+        const known = new Set(pool.map(getTrackKey));
+        const added: Track[] = [];
+        for (const track of newTracks) {
+            const key = getTrackKey(track);
+            if (!known.has(key) && !seenKeys.has(key)) {
+                known.add(key);
+                added.push(track);
+            }
+        }
+        if (added.length > 0) {
+            pool = [...pool, ...added];
+            order = [...order, ...added];
+        }
+    }
+
     function take(count: number): Track[] {
         const result: Track[] = [];
-        if (tracks.length === 0) {
+        if (pool.length === 0) {
             return result;
         }
         while (result.length < count) {
@@ -48,14 +75,19 @@ export function createWaveStream(tracks: Track[], seed: string, recentTracks: Tr
             }
             const track = order[cursor];
             cursor += 1;
+            const key = getTrackKey(track);
             result.push(track);
-            recentKeys.push(getTrackKey(track));
+            seenKeys.add(key);
+            recentKeys.push(key);
             while (recentKeys.length > avoidCount) {
                 recentKeys.shift();
             }
         }
+        if (order.length - cursor <= 5) {
+            options?.onLowBuffer?.([...seenKeys]);
+        }
         return result;
     }
 
-    return { take, canRepeat: tracks.length > 1 };
+    return { take, appendTracks, canRepeat: pool.length > 1 };
 }

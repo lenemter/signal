@@ -171,7 +171,46 @@ async def test_aggregator_reports_missing_local_adapter():
     agg = MusicAggregator()
     agg._adapters.clear()
 
-    result = await agg.search("песня", services=["local"])
+    result = await agg.search("песня", services=[Service.LOCAL])
 
     assert result.tracks == ()
     assert any(e.service == Service.LOCAL for e in result.errors)
+
+
+def test_delete_upload_cleans_playlist_likes_and_history(client: TestClient):
+    headers = auth_headers(client, "cleanup_local@example.com")
+    uploaded = upload_file(client, headers, "Track To Delete")
+    upload_id = str(uploaded["id"])
+
+    # Add to playlist
+    pl = client.post(
+        "/api/playlists",
+        headers=headers,
+        json={"name": "Local Mix", "tracks": [{"service": "local", "service_id": upload_id}]},
+    ).json()
+    pl_id = pl["id"]
+
+    # Like and record in listening history
+    assert (
+        client.put(
+            f"/api/music/tracks/local/{upload_id}/like",
+            headers=headers,
+            json={"title": "Track To Delete"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/history/tracks",
+            headers=headers,
+            json={"service": "local", "service_id": upload_id},
+        ).status_code
+        == 204
+    )
+
+    # Delete the upload
+    assert client.delete(f"/api/uploads/{upload_id}", headers=headers).status_code == 204
+
+    assert client.get(f"/api/playlists/{pl_id}/tracks", headers=headers).json() == []
+    assert client.get("/api/music/me/liked", headers=headers).json() == []
+    assert client.get("/api/history/tracks", headers=headers).json() == []

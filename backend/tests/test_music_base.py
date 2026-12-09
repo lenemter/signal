@@ -10,7 +10,7 @@ class MinimalAdapter(BaseMusicAdapter):
     def __init__(self) -> None:
         self.closed = False
 
-    def search(self, query, types=frozenset(), limit=10):
+    def search(self, query, types=frozenset(), limit=10, offset=0):
         return SearchResultDTO(query=query)
 
     def get_track(self, service_id):

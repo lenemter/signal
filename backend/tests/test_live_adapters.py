@@ -78,7 +78,7 @@ def test_yandex_track_has_working_audio_url(yandex):
     track = next(t for t in yandex.search("Queen", limit=10).tracks if t.is_playable)
     full = yandex.get_track(track.service_id)
     assert full is not None
-    assert full.direct_audio_url and full.direct_audio_url.startswith("http")
+    assert full.direct_audio_url is not None and full.direct_audio_url.startswith("http")
     assert_url_streams(full.direct_audio_url)
 
 
@@ -104,6 +104,7 @@ needs_vk = pytest.mark.skipif(not VK_TOKEN, reason="нужен VK_TOKEN")
 
 @pytest.fixture(scope="module")
 def vk():
+    assert VK_TOKEN is not None
     return VkMusicAdapter(VK_TOKEN, VK_USER_AGENT, validate_token=True)
 
 
@@ -119,7 +120,7 @@ def test_vk_track_has_working_audio_url(vk):
     track = next(t for t in vk.search("Queen", limit=10).tracks if t.is_playable)
     full = vk.get_track(track.service_id)
     assert full is not None
-    assert full.direct_audio_url and full.direct_audio_url.startswith("http")
+    assert full.direct_audio_url is not None and full.direct_audio_url.startswith("http")
     assert_url_streams(full.direct_audio_url)
 
 
@@ -181,6 +182,7 @@ def test_youtube_audio_url_via_ytdlp():
 
 @needs_yt_auth
 def test_youtube_library_with_auth():
+    assert YT_AUTH_FILE is not None
     adapter = YouTubeMusicAdapter.create_from_credentials(
         token=Path(YT_AUTH_FILE).read_text(encoding="utf-8")
     )

@@ -1,5 +1,5 @@
 from unittest.mock import AsyncMock, MagicMock, patch
-import pytest
+
 from fastapi.testclient import TestClient
 
 from services.music.dto import (
@@ -280,7 +280,7 @@ def test_user_service_connections_flow(client: TestClient):
     resp = client.get("/api/services/connections", headers=headers)
     assert resp.status_code == 200
     conns = resp.json()
-    assert len(conns) == 3
+    assert len(conns) == 4
     for c in conns:
         assert c["connected"] is False
 
@@ -307,7 +307,7 @@ def test_user_service_connections_flow(client: TestClient):
     # 3. Connect YouTube
     with patch("app.api.services.YTMusic") as mock_yt_cls:
         mock_yt = MagicMock()
-        mock_yt.get_library_playlists.return_value = [{"title": "My YT Playlist"}]
+        mock_yt.get_account_info.return_value = {"accountName": "My YT Account"}
         mock_yt_cls.return_value = mock_yt
         yt_connect_res = client.post(
             "/api/services/youtube/connect",
@@ -377,8 +377,9 @@ def test_user_personal_playlists_and_favorites(client: TestClient):
 
     assert pls_resp.status_code == 200
     pls_data = pls_resp.json()
-    assert len(pls_data) == 1
-    assert pls_data[0]["name"] == "Personal Favorites"
+    assert len(pls_data["items"]) == 1
+    assert pls_data["items"][0]["name"] == "Personal Favorites"
+    assert pls_data["errors"] == []
 
     with patch("app.api.music.aggregator.get_user_favorites", new_callable=AsyncMock) as mock_get_favs:
         mock_get_favs.return_value = [mock_track]
@@ -386,9 +387,10 @@ def test_user_personal_playlists_and_favorites(client: TestClient):
 
     assert favs_resp.status_code == 200
     favs_data = favs_resp.json()
-    assert len(favs_data) == 1
-    assert favs_data[0]["title"] == "Loved Song"
-    assert favs_data[0]["liked"] is True
+    assert len(favs_data["items"]) == 1
+    assert favs_data["items"][0]["title"] == "Loved Song"
+    assert favs_data["items"][0]["liked"] is True
+    assert favs_data["errors"] == []
 
 
 def test_youtube_device_code_endpoint(client: TestClient):
@@ -421,7 +423,7 @@ def test_yandex_stream_signed_url_flow(client: TestClient):
     password = "SecurePassword123!"
     client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Streamer"})
     token_resp = client.post("/api/auth/token", json={"email": email, "password": password})
-    token = token_resp.json()["access"]
+    token = token_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # 2. Get track metadata as authenticated user
@@ -457,7 +459,7 @@ def test_like_and_unlike_track_flow(client: TestClient):
     password = "SecurePassword123!"
     client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Liker"})
     token_resp = client.post("/api/auth/token", json={"email": email, "password": password})
-    token = token_resp.json()["access"]
+    token = token_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # 2. Like track
@@ -514,7 +516,7 @@ def test_like_track_service_sync(client: TestClient):
     password = "SecurePassword123!"
     client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Syncer"})
     token_resp = client.post("/api/auth/token", json={"email": email, "password": password})
-    token = token_resp.json()["access"]
+    token = token_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # Connect Yandex service
@@ -531,9 +533,8 @@ def test_like_track_service_sync(client: TestClient):
             headers=headers,
         )
 
-    # PUT like with mock sync
+    # PUT like should be stored locally only (no external service sync)
     with patch("app.api.music.aggregator.set_track_like", new_callable=AsyncMock) as mock_sync:
-        mock_sync.return_value = True
         resp = client.put(
             "/api/music/tracks/yandex/77777/like",
             json={"title": "Synced Song", "artist": "Synced Artist"},
@@ -541,18 +542,392 @@ def test_like_track_service_sync(client: TestClient):
         )
         assert resp.status_code == 200
         assert resp.json()["liked"] is True
-        assert resp.json()["synced"] is True
-        mock_sync.assert_called_once()
-        assert mock_sync.call_args[1]["liked"] is True
+        assert resp.json()["synced"] is False
+        mock_sync.assert_not_called()
 
-    # DELETE like with mock sync
+    # DELETE like should also stay local only
     with patch("app.api.music.aggregator.set_track_like", new_callable=AsyncMock) as mock_sync:
-        mock_sync.return_value = True
         del_resp = client.delete("/api/music/tracks/yandex/77777/like", headers=headers)
         assert del_resp.status_code == 200
         assert del_resp.json()["liked"] is False
-        assert del_resp.json()["synced"] is True
-        mock_sync.assert_called_once()
-        assert mock_sync.call_args[1]["liked"] is False
+        assert del_resp.json()["synced"] is False
+        mock_sync.assert_not_called()
+
+
+def test_me_playlists_and_favorites_parallel_with_timeout_and_errors(client: TestClient):
+    import asyncio
+
+    from services.music.dto import PlaylistDTO, Service, TrackDTO
+
+    email = "parallel_user@example.com"
+    password = "SecurePassword123!"
+    client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Parallel"})
+    token = client.post("/api/auth/token", json={"email": email, "password": password}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "YM"
+    mock_ym_client.me.account.login = "ym"
+    mock_ym_client.me.account.uid = 1
+    with patch("yandex_music.Client") as mock_ym:
+        mock_ym.return_value.init.return_value = mock_ym_client
+        assert client.post("/api/services/yandex/connect", json={"token": "ym_tok"}, headers=headers).status_code == 200
+
+    with patch("vkpymusic.Service"):
+        assert client.post("/api/services/vk/connect", json={"token": "vk_tok"}, headers=headers).status_code == 200
+
+    with patch("app.api.services.YTMusic") as mock_yt:
+        mock_yt.return_value.get_account_info.return_value = {"accountName": "YT"}
+        assert client.post("/api/services/youtube/connect", json={"token": '{"a": 1}'}, headers=headers).status_code == 200
+
+    async def fake_playlists(service: str, **_kwargs):
+        if service == "yandex":
+            return [PlaylistDTO(service=Service.YANDEX, service_id="p1", title="YM List")]
+        if service == "vk":
+            await asyncio.sleep(1.0)
+            return []
+        raise RuntimeError("yt failed")
+
+    async def fake_favorites(service: str, **_kwargs):
+        if service == "yandex":
+            return [TrackDTO(service=Service.YANDEX, service_id="t1", title="YM Track", artists=("Artist",))]
+        if service == "vk":
+            await asyncio.sleep(1.0)
+            return []
+        raise RuntimeError("yt failed")
+
+    with (
+        patch("app.api.music.aggregator.REQUEST_TIMEOUT_SECONDS", 0.05),
+        patch("app.api.music.aggregator.get_user_playlists", side_effect=fake_playlists),
+        patch("app.api.music.aggregator.get_user_favorites", side_effect=fake_favorites),
+    ):
+        pls_resp = client.get("/api/music/me/playlists", headers=headers)
+        assert pls_resp.status_code == 200
+        pls_json = pls_resp.json()
+        assert [p["service_id"] for p in pls_json["items"]] == ["p1"]
+        assert {e["service"]: e["kind"] for e in pls_json["errors"]} == {
+            "vk": "timeout",
+            "youtube": "unavailable",
+        }
+        yt_err = next(e for e in pls_json["errors"] if e["service"] == "youtube")
+        assert yt_err["message"] == "Сервис временно недоступен"
+
+        favs_resp = client.get("/api/music/me/favorites", headers=headers)
+        assert favs_resp.status_code == 200
+        favs_json = favs_resp.json()
+        assert [t["service_id"] for t in favs_json["items"]] == ["t1"]
+        assert {e["service"]: e["kind"] for e in favs_json["errors"]} == {
+            "vk": "timeout",
+            "youtube": "unavailable",
+        }
+
+
+def test_hide_and_unhide_service_playlist(client: TestClient):
+    email = "hidden_pls_user@example.com"
+    password = "SecurePassword123!"
+    client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "HideUser"})
+    token = client.post("/api/auth/token", json={"email": email, "password": password}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Hide User"
+    mock_ym_client.me.account.login = "hide_login"
+    mock_ym_client.me.account.uid = 777
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        assert client.post("/api/services/yandex/connect", json={"token": "t"}, headers=headers).status_code == 200
+
+    pls = [
+        PlaylistDTO(service=Service.YANDEX, service_id="p1", title="Visible List"),
+        PlaylistDTO(service=Service.YANDEX, service_id="p2", title="Hidden List"),
+    ]
+
+    # Hide p2 (idempotent)
+    assert client.post("/api/music/playlists/yandex/p2/hide", headers=headers).status_code == 204
+    assert client.post("/api/music/playlists/yandex/p2/hide", headers=headers).status_code == 204
+
+    with patch("app.api.music.aggregator.get_user_playlists", new_callable=AsyncMock, return_value=pls):
+        resp = client.get("/api/music/me/playlists", headers=headers)
+    assert resp.status_code == 200
+    by_id = {item["service_id"]: item["hidden"] for item in resp.json()["items"]}
+    assert by_id == {"p1": False, "p2": True}
+
+    # Unhide p2 (idempotent)
+    assert client.delete("/api/music/playlists/yandex/p2/hide", headers=headers).status_code == 204
+    assert client.delete("/api/music/playlists/yandex/p2/hide", headers=headers).status_code == 204
+
+    with patch("app.api.music.aggregator.get_user_playlists", new_callable=AsyncMock, return_value=pls):
+        resp = client.get("/api/music/me/playlists", headers=headers)
+    assert resp.status_code == 200
+    by_id = {item["service_id"]: item["hidden"] for item in resp.json()["items"]}
+    assert by_id == {"p1": False, "p2": False}
+
+    # Unknown service returns 422
+    assert client.post("/api/music/playlists/unknown/p1/hide", headers=headers).status_code == 422
+
+
+def test_user_saved_albums_library(client: TestClient):
+    headers = get_auth_headers(client, "albumuser@example.com")
+
+    # Initially empty
+    resp = client.get("/api/music/me/albums", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+    # Save album with metadata
+    save_resp = client.put(
+        "/api/music/albums/youtube/MPREb_123/library",
+        json={
+            "title": "Test Album",
+            "subtitle": "Test Artist · 2024",
+            "artist": "Test Artist",
+            "year": 2024,
+            "cover": "https://img/cover.jpg",
+            "tracks_count": 10,
+            "external_url": "https://music.youtube.com/browse/MPREb_123",
+        },
+        headers=headers,
+    )
+    assert save_resp.status_code == 200
+    saved = save_resp.json()
+    assert saved["service"] == "youtube"
+    assert saved["service_id"] == "MPREb_123"
+    assert saved["title"] == "Test Album"
+    assert saved["tracks_count"] == 10
+
+    # List returns saved album
+    list_resp = client.get("/api/music/me/albums", headers=headers)
+    assert list_resp.status_code == 200
+    items = list_resp.json()
+    assert len(items) == 1
+    assert items[0]["service_id"] == "MPREb_123"
+
+    # Upsert updates existing record without duplicating
+    update_resp = client.put(
+        "/api/music/albums/youtube/MPREb_123/library",
+        json={"title": "Test Album Deluxe", "tracks_count": 12},
+        headers=headers,
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["title"] == "Test Album Deluxe"
+    assert len(client.get("/api/music/me/albums", headers=headers).json()) == 1
+
+    # Remove album (idempotent)
+    del_resp = client.delete("/api/music/albums/youtube/MPREb_123/library", headers=headers)
+    assert del_resp.status_code == 204
+    del_resp2 = client.delete("/api/music/albums/youtube/MPREb_123/library", headers=headers)
+    assert del_resp2.status_code == 204
+    assert client.get("/api/music/me/albums", headers=headers).json() == []
+
+
+def test_user_service_albums_sync_and_removal(client: TestClient):
+    from services.music.dto import AlbumDTO, Service
+
+    headers = get_auth_headers(client, "spotifyalbums@example.com")
+
+    # Connect external service account (using Yandex mock as in sibling tests)
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Album Sync User"
+    mock_ym_client.me.account.login = "album_sync_login"
+    mock_ym_client.me.account.uid = 888
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        conn_resp = client.post(
+            "/api/services/yandex/connect",
+            json={"token": "sync_tok_123"},
+            headers=headers,
+        )
+    assert conn_resp.status_code == 200
+
+    remote_albums = [
+        AlbumDTO(
+            service=Service.YANDEX,
+            service_id="alb_sp_1",
+            title="Synced Album 1",
+            subtitle="Artist · 2023",
+            artist="Artist",
+            year=2023,
+            tracks_count=11,
+        )
+    ]
+
+    with patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums:
+        # 1st call syncs from service into DB
+        r1 = client.get("/api/music/me/albums", headers=headers)
+        assert r1.status_code == 200
+        assert len(r1.json()) == 1
+        assert r1.json()[0]["service_id"] == "alb_sp_1"
+        assert mock_get_albums.call_count == 1
+
+        # 2nd call within TTL reads from DB without hitting service
+        r2 = client.get("/api/music/me/albums", headers=headers)
+        assert r2.status_code == 200
+        assert len(r2.json()) == 1
+        assert mock_get_albums.call_count == 1
+
+    # Remove synced album -> marks removed=True in DB
+    del_resp = client.delete("/api/music/albums/yandex/alb_sp_1/library", headers=headers)
+    assert del_resp.status_code == 204
+    assert client.get("/api/music/me/albums", headers=headers).json() == []
+
+    # Even if TTL expires and service still returns alb_sp_1, removed=True is preserved
+    with patch("app.api.music._LIBRARY_CACHE_TTL", 0.0), patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums_2:
+        r3 = client.get("/api/music/me/albums", headers=headers)
+        assert r3.status_code == 200
+        assert r3.json() == []
+        assert mock_get_albums_2.call_count == 1
+
+    # Re-adding restores removed=False
+    put_resp = client.put(
+        "/api/music/albums/yandex/alb_sp_1/library",
+        json={"title": "Synced Album 1"},
+        headers=headers,
+    )
+    assert put_resp.status_code == 200
+    r4 = client.get("/api/music/me/albums", headers=headers)
+    assert len(r4.json()) == 1
+
+    # When album is removed on the external service, next sync removes stale from_service record
+    with patch("app.api.music._LIBRARY_CACHE_TTL", 0.0), patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        r5 = client.get("/api/music/me/albums", headers=headers)
+        assert r5.status_code == 200
+        assert r5.json() == []
+
+
+def test_save_album_length_validation(client: TestClient):
+    headers = get_auth_headers(client, "albumlen@example.com")
+    resp = client.put(
+        "/api/music/albums/youtube/MPREb_999/library",
+        json={"title": "x" * 256},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+
+
+def test_user_service_albums_sync_beyond_100(client: TestClient):
+    from services.music.dto import AlbumDTO, Service
+
+    headers = get_auth_headers(client, "manyalbums@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Many Albums"
+    mock_ym_client.me.account.login = "many_albums"
+    mock_ym_client.me.account.uid = 991
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        conn_resp = client.post(
+            "/api/services/yandex/connect",
+            json={"token": "many_tok"},
+            headers=headers,
+        )
+    assert conn_resp.status_code == 200
+
+    remote_albums = [
+        AlbumDTO(
+            service=Service.YANDEX,
+            service_id=f"alb_{i}",
+            title=f"Album {i}",
+            subtitle="Artist · 2024",
+            artist="Artist",
+            year=2024,
+            tracks_count=10,
+        )
+        for i in range(120)
+    ]
+
+    with patch(
+        "app.api.music.aggregator.get_user_albums",
+        new_callable=AsyncMock,
+        return_value=remote_albums,
+    ) as mock_get_albums:
+        resp = client.get("/api/music/me/albums", headers=headers)
+        assert resp.status_code == 200
+        assert len(resp.json()) == 120
+        assert mock_get_albums.call_args.kwargs["limit"] == 1000
+
+
+def test_user_playlists_db_cache_ttl(client: TestClient):
+    from services.music.dto import PlaylistDTO, Service
+
+    headers = get_auth_headers(client, "plcache@example.com")
+    mock_ym_client = MagicMock()
+    mock_ym_client.me.account.full_name = "Cache User"
+    mock_ym_client.me.account.login = "cache_user"
+    mock_ym_client.me.account.uid = 992
+
+    with patch("yandex_music.Client") as mock_client_cls:
+        mock_client_cls.return_value.init.return_value = mock_ym_client
+        assert client.post("/api/services/yandex/connect", json={"token": "cache_tok"}, headers=headers).status_code == 200
+
+    pls = [PlaylistDTO(service=Service.YANDEX, service_id="p_cached", title="Cached PL")]
+    with patch("app.api.music.aggregator.get_user_playlists", new_callable=AsyncMock, return_value=pls) as mock_get:
+        r1 = client.get("/api/music/me/playlists", headers=headers)
+        assert r1.status_code == 200
+        assert len(r1.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+        # Second call within TTL uses DB cache without hitting external service
+        r2 = client.get("/api/music/me/playlists", headers=headers)
+        assert r2.status_code == 200
+        assert len(r2.json()["items"]) == 1
+        assert mock_get.call_count == 1
+
+
+def test_album_and_playlist_tracks_pagination(client: TestClient):
+    from services.music.dto import AlbumDTO, PlaylistDTO, Service, TrackDTO
+
+    tracks = tuple(
+        TrackDTO(
+            service=Service.YANDEX,
+            service_id=f"tr_{i}",
+            title=f"Track {i}",
+            artists=("Artist",),
+        )
+        for i in range(5)
+    )
+    alb = AlbumDTO(
+        service=Service.YANDEX,
+        service_id="alb_pag",
+        title="Paginated Album",
+        tracks=tracks,
+        tracks_count=5,
+    )
+    pl = PlaylistDTO(
+        service=Service.YANDEX,
+        service_id="pl_pag",
+        title="Paginated Playlist",
+        tracks=tracks,
+        tracks_count=5,
+    )
+
+    with patch("app.api.music.aggregator.get_album", new_callable=AsyncMock, return_value=alb):
+        r_alb = client.get("/api/music/albums/yandex/alb_pag?offset=1&limit=2")
+        assert r_alb.status_code == 200
+        data = r_alb.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_1", "tr_2"]
+
+    with patch("app.api.music.aggregator.get_playlist", new_callable=AsyncMock, return_value=pl):
+        r_pl = client.get("/api/music/playlists/yandex/pl_pag?offset=3&limit=2")
+        assert r_pl.status_code == 200
+        data = r_pl.json()
+        assert data["tracks_count"] == 5
+        assert [t["service_id"] for t in data["tracks"]] == ["tr_3", "tr_4"]
+
+
 
 

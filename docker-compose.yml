@@ -24,7 +24,7 @@ services:
     build: ./backend
     environment:
       - DEBUG=${DEBUG:-1}
-      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-prod-music-thingy-token}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-prod-signal-token}
       - POSTGRES_DB=${POSTGRES_DB:-app_db}
       - POSTGRES_USER=${POSTGRES_USER:-app_user}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-app_password}

@@ -54,3 +54,20 @@ class VkLoginRequest(BaseModel):
     login: str
     password: str
     code: str | None = None
+
+
+class SpotifyOAuthConfigResponse(BaseModel):
+    has_server_client: bool
+    client_id: str | None = None
+
+
+class SpotifyOAuthExchangeRequest(BaseModel):
+    code: str
+    code_verifier: str
+    redirect_uri: str
+    client_id: str | None = None
+    client_secret: str | None = None
+
+
+class SpotifyTokenResponse(BaseModel):
+    access_token: str

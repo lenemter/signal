@@ -9,6 +9,7 @@ from __future__ import annotations
 
 Токен и user agent: vkpymusic.TokenReceiver (логин/пароль, SMS, captcha).
 """
+import contextlib
 import json
 import logging
 import re
@@ -26,8 +27,17 @@ from vkpymusic.utils import download_m3u8_as_mp3_pyav
 from vkpymusic.vk_api import VkApiException
 
 from .base import AdapterError, BaseMusicAdapter
-from .dto import (ArtistDTO, ErrorKind, PlaylistDTO, SearchResultDTO,
-                  SearchType, Service, ServiceErrorDTO, TrackDTO)
+from .dto import (
+    AlbumDTO,
+    ArtistDTO,
+    ErrorKind,
+    PlaylistDTO,
+    SearchResultDTO,
+    SearchType,
+    Service,
+    ServiceErrorDTO,
+    TrackDTO,
+)
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +115,23 @@ def _to_track(s: Any, *, with_url: bool = False) -> TrackDTO | None:
     )
 
 
+def _to_album(p: Any, tracks: tuple[TrackDTO, ...] | None = None) -> AlbumDTO | None:
+    if p is None or p.owner_id is None or p.playlist_id is None or not _none_if_empty(p.title):
+        return None
+    access_key = _none_if_empty(p.access_key)
+    ref = _audio_ref(p.owner_id, p.playlist_id, access_key)
+    return AlbumDTO(
+        service=Service.VK,
+        service_id=ref,
+        title=str(p.title).strip(),
+        subtitle=_none_if_empty(p.description) or "Альбом · VK Музыка",
+        tracks_count=p.count,
+        artwork_url=_none_if_empty(p.photo),
+        external_url=f"{_WEB_URL}/music/album/{ref}",
+        tracks=tracks,
+    )
+
+
 def _to_playlist(p: Any, tracks: tuple[TrackDTO, ...] | None = None) -> PlaylistDTO | None:
     if p is None or p.owner_id is None or p.playlist_id is None or not _none_if_empty(p.title):
         return None
@@ -149,7 +176,7 @@ class VkMusicAdapter(BaseMusicAdapter):
 
     @classmethod
     def from_config(cls, filename: str = "config_vk.ini", *, validate_token: bool = False,
-                    min_interval: float = 0.35, playlist_limit: int | None = 200) -> "VkMusicAdapter":
+                    min_interval: float = 0.35, playlist_limit: int | None = 200) -> VkMusicAdapter:
         """Создаёт адаптер из конфига, сохранённого TokenReceiver.save_to_config()."""
         vk = VkService.parse_config(filename)
         if vk is None:
@@ -184,31 +211,48 @@ class VkMusicAdapter(BaseMusicAdapter):
                 self._last_call = time.monotonic()
 
     def search(self, query: str, types: frozenset[SearchType] = frozenset({SearchType.TRACK}),
-               limit: int = 10) -> SearchResultDTO:
+               limit: int = 10, offset: int = 0) -> SearchResultDTO:
         query = query.strip()
         if not query or limit <= 0:
             return SearchResultDTO(query=query)
 
         count = min(limit, _PAGE_SIZE)
+        cur_offset = max(offset, 0)
         tracks: tuple[TrackDTO, ...] = ()
+        albums: tuple[AlbumDTO, ...] = ()
         playlists: tuple[PlaylistDTO, ...] = ()
         errors: tuple[ServiceErrorDTO, ...] = ()
+        has_more = False
 
         if SearchType.TRACK in types:
             with self._throttled(), _translate_errors():
-                songs = self._vk.search_songs_by_text(query, count=count)
-            tracks = tuple(dt for s in songs or [] if (dt := _to_track(s)))[:limit]
+                songs = self._vk.search_songs_by_text(query, count=count, offset=cur_offset)
+            raw_songs = songs or []
+            tracks = tuple(dt for s in raw_songs if (dt := _to_track(s)))[:limit]
+            if len(raw_songs) >= count:
+                has_more = True
+
+        if SearchType.ALBUM in types:
+            with self._throttled(), _translate_errors():
+                found_albums = self._vk.search_albums_by_text(query, count=count, offset=cur_offset)
+            raw_albums = found_albums or []
+            albums = tuple(dalb for a in raw_albums if (dalb := _to_album(a)))[:limit]
+            if len(raw_albums) >= count:
+                has_more = True
 
         if SearchType.PLAYLIST in types:
             with self._throttled(), _translate_errors():
-                found = self._vk.search_playlists_by_text(query, count=count)
-            playlists = tuple(dp for p in found or [] if (dp := _to_playlist(p)))[:limit]
+                found = self._vk.search_playlists_by_text(query, count=count, offset=cur_offset)
+            raw_playlists = found or []
+            playlists = tuple(dp for p in raw_playlists if (dp := _to_playlist(p)))[:limit]
+            if len(raw_playlists) >= count:
+                has_more = True
 
         if SearchType.ARTIST in types:
             errors += (ServiceErrorDTO(service=Service.VK, kind=ErrorKind.NOT_SUPPORTED,
                                        message="Поиск артистов в VK не поддерживается"),)
 
-        return SearchResultDTO(query=query, tracks=tracks, playlists=playlists, errors=errors)
+        return SearchResultDTO(query=query, tracks=tracks, albums=albums, playlists=playlists, errors=errors, has_more=has_more)
 
     def _fetch_song(self, service_id: str) -> Any | None:
         sid = service_id.strip()
@@ -274,7 +318,7 @@ class VkMusicAdapter(BaseMusicAdapter):
                 break
         return None
 
-    def get_playlist(self, service_id: str) -> PlaylistDTO | None:
+    def _fetch_collection_raw(self, service_id: str) -> tuple[Any | None, tuple[TrackDTO, ...], str, int, int] | None:
         m = _PLAYLIST_ID_RE.match(service_id.strip())
         if not m:
             raise AdapterError(ErrorKind.UNKNOWN,
@@ -314,15 +358,39 @@ class VkMusicAdapter(BaseMusicAdapter):
             raise
 
         tracks = tuple(d for s in songs if (d := _to_track(s)))
+        ref = _audio_ref(owner_id, playlist_id, key)
+        return meta, tracks, ref, owner_id, playlist_id
+
+    def get_playlist(self, service_id: str) -> PlaylistDTO | None:
+        raw = self._fetch_collection_raw(service_id)
+        if raw is None:
+            return None
+        meta, tracks, ref, owner_id, playlist_id = raw
         if meta is not None:
             return _to_playlist(meta, tracks=tracks)
-        ref = _audio_ref(owner_id, playlist_id, key)
         return PlaylistDTO(
             service=Service.VK,
             service_id=ref,
             title=f"Плейлист VK {owner_id}_{playlist_id}",
             tracks_count=len(tracks),
             external_url=f"{_WEB_URL}/music/playlist/{ref}",
+            tracks=tracks,
+        )
+
+    def get_album(self, service_id: str) -> AlbumDTO | None:
+        raw = self._fetch_collection_raw(service_id)
+        if raw is None:
+            return None
+        meta, tracks, ref, owner_id, playlist_id = raw
+        if meta is not None:
+            return _to_album(meta, tracks=tracks)
+        return AlbumDTO(
+            service=Service.VK,
+            service_id=ref,
+            title=f"Альбом VK {owner_id}_{playlist_id}",
+            subtitle="Альбом · VK Музыка",
+            tracks_count=len(tracks),
+            external_url=f"{_WEB_URL}/music/album/{ref}",
             tracks=tracks,
         )
 
@@ -337,15 +405,13 @@ class VkMusicAdapter(BaseMusicAdapter):
         from app.config import settings
         ua = settings.VK_DEFAULT_USER_AGENT
         if extra_data:
-            try:
+            with contextlib.suppress(ValueError, TypeError):
                 parsed = json.loads(extra_data)
                 if isinstance(parsed, dict) and "user_agent" in parsed:
                     ua = parsed["user_agent"]
-            except Exception:
-                pass
         try:
             return cls(token=token, user_agent=ua)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             log.warning("Failed to initialize user VK adapter: %s", e)
             return None
 
@@ -354,30 +420,24 @@ class VkMusicAdapter(BaseMusicAdapter):
         account_id: str | None = None,
         limit: int = 50,
     ) -> list[PlaylistDTO]:
-        try:
-            owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
-            if not owner_id:
-                return []
+        owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
+        if not owner_id:
+            return []
+        with self._throttled(), _translate_errors():
             batch = self._vk.get_playlists_by_userid(owner_id, count=limit) or []
             return [p_dto for p in batch if (p_dto := _to_playlist(p)) is not None]
-        except Exception as e:
-            log.warning("Failed to fetch VK playlists: %s", e)
-            return []
 
     def get_user_favorites(
         self,
         account_id: str | None = None,
         limit: int = 50,
     ) -> list[TrackDTO]:
-        try:
-            owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
-            if not owner_id:
-                return []
+        owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
+        if not owner_id:
+            return []
+        with self._throttled(), _translate_errors():
             songs = self._vk.get_songs_by_userid(owner_id, count=limit) or []
             return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None]
-        except Exception as e:
-            log.warning("Failed to fetch VK favorites: %s", e)
-            return []
 
     def set_track_like(
         self,
@@ -400,6 +460,65 @@ class VkMusicAdapter(BaseMusicAdapter):
             self._vk.fill_user_agent_and_token(req)
             make_request(req)
             return True
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             log.warning("Failed to sync VK like: %s", e)
             return False
+
+    def get_similar_tracks(
+        self,
+        service_id: str,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if not service_id or limit <= 0:
+            return []
+        try:
+            with self._throttled(), _translate_errors():
+                songs = self._vk.get_recommendations(song_id=service_id, count=limit) or []
+        except AdapterError as e:
+            log.warning("VK get_recommendations(song_id=%s) failed: %s", service_id, e)
+            return []
+        return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None][:limit]
+
+    def get_personal_recommendations(
+        self,
+        limit: int = 30,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        try:
+            with self._throttled(), _translate_errors():
+                songs = self._vk.get_recommendations(count=limit) or []
+                if not songs:
+                    songs = self._vk.get_popular(count=limit) or []
+        except AdapterError as e:
+            log.warning("VK get_personal_recommendations failed: %s", e)
+            return []
+        return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None][:limit]
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        seed = seed_track_id
+        if not seed and artist_name:
+            try:
+                res = self.search(artist_name, frozenset({SearchType.TRACK}), limit=5, offset=0)
+                norm_target = artist_name.casefold().strip()
+                matched = next(
+                    (t for t in res.tracks if any(a.casefold().strip() == norm_target for a in t.artists)),
+                    res.tracks[0] if res.tracks else None,
+                )
+                if matched is not None:
+                    seed = matched.service_id
+            except AdapterError as e:
+                log.warning("VK artist radio search failed for %r: %s", artist_name, e)
+                return []
+        if not seed:
+            return []
+        return self.get_similar_tracks(seed, limit=limit)

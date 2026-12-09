@@ -15,6 +15,8 @@ export type TrackRead = {
     service_id: string
     title: string
     artist: string
+    artists?: string[]
+    artist_ids?: string[]
     cover: string
     duration: number
     sources: string[]
@@ -33,7 +35,13 @@ export type AlbumRead = {
     service_id: string
     title: string
     subtitle: string
+    artist?: string | null
+    year?: number | null
     cover: string
+    artwork_url?: string | null
+    external_url?: string | null
+    tracks_count?: number | null
+    tracks?: TrackRead[] | null
 }
 
 export type ArtistRead = {
@@ -42,7 +50,47 @@ export type ArtistRead = {
     name: string
     genres: string[]
     cover: string | null
+    artwork_url?: string | null
     external_url: string | null
+}
+
+export type ArtistSourceRead = {
+    service: ServiceId
+    service_id: string
+    name: string
+    cover: string | null
+    external_url: string | null
+}
+
+export type ArtistAlbumSourceRead = {
+    service: ServiceId
+    service_id: string
+    external_url: string | null
+}
+
+export type ArtistAlbumRead = AlbumRead & {
+    sources: ArtistAlbumSourceRead[]
+}
+
+export type ArtistProfileRead = {
+    name: string
+    service: ServiceId
+    service_id: string
+    genres: string[]
+    cover: string | null
+    artwork_url?: string | null
+    external_url: string | null
+    description: string | null
+    sources: ArtistSourceRead[]
+    albums: ArtistAlbumRead[]
+    top_tracks: TrackRead[]
+    related_artists: ArtistRead[]
+    errors: ServiceError[]
+}
+
+export type ArtistRadioResponse = {
+    tracks: TrackRead[]
+    errors: ServiceError[]
 }
 
 export type PlaylistSearchResult = {
@@ -50,9 +98,13 @@ export type PlaylistSearchResult = {
     service: ServiceId
     service_id: string
     name: string
+    title?: string
     cover: string
+    artwork_url?: string | null
     description: string | null
-    tracks_count: number
+    owner_name?: string | null
+    tracks_count: number | null
+    external_url?: string | null
 }
 
 export type PlaylistRead = {
@@ -66,6 +118,7 @@ export type PlaylistRead = {
     owner_name: string | null
     tracks_count: number | null
     external_url: string | null
+    hidden?: boolean
     tracks: TrackRead[] | null
 }
 
@@ -82,6 +135,17 @@ export type MusicSearchResponse = {
     albums: AlbumRead[]
     artists: ArtistRead[]
     playlists: PlaylistSearchResult[]
+    errors: ServiceError[]
+    has_more?: boolean
+}
+
+export type MyPlaylistsResponse = {
+    items: PlaylistRead[]
+    errors: ServiceError[]
+}
+
+export type MyFavoritesResponse = {
+    items: TrackRead[]
     errors: ServiceError[]
 }
 
@@ -109,4 +173,68 @@ export type DeviceCode = {
     verification_url: string
     expires_in: number
     interval: number
+}
+
+export type TrackRef = {
+    service: string
+    service_id: string
+    title?: string
+    artist?: string
+    cover?: string
+    duration?: number
+}
+
+export type UserPlaylistRead = {
+    id: number
+    name: string
+    tracks_count: number
+    duration: number
+    covers: string[]
+    created_at: string
+    updated_at: string
+}
+
+export type PlaylistPlayRead = {
+    playlist_id: string
+    played_at: string
+}
+
+export type TrackTrimRead = {
+    track_key: string
+    service: string
+    service_id: string
+    start: number
+    end: number
+    updated_at: string
+}
+
+export type FeedbackAction = "play_start" | "play_complete" | "skip" | "dislike" | "undislike"
+
+export type RecommendationFeedbackRequest = {
+    service: ServiceId
+    service_id: string
+    action: FeedbackAction
+    listened_ms?: number
+    duration_ms?: number
+    title?: string
+    artist?: string
+}
+
+export type RecommendationFeedbackResponse = {
+    service: string
+    service_id: string
+    play_count: number
+    complete_count: number
+    skip_count: number
+    disliked: boolean
+}
+
+export type WaveResponse = {
+    seed: string
+    tracks: TrackRead[]
+    cached: boolean
+}
+
+export type WaveNextResponse = {
+    tracks: TrackRead[]
 }

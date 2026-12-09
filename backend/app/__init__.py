@@ -1,1 +1,1 @@
-"""Music Thingy FastAPI Backend Application."""
+"""Signal FastAPI Backend Application."""

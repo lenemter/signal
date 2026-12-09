@@ -7,7 +7,7 @@ type PlaylistNameModalProps = {
     submitText: string
     initialName?: string
     note?: string
-    onSubmit: (name: string) => void
+    onSubmit: (name: string) => void | Promise<void>
     onClose: () => void
     onCancel?: () => void
 }
@@ -15,6 +15,7 @@ type PlaylistNameModalProps = {
 function PlaylistNameModal({ title, submitText, initialName = "", note, onSubmit, onClose, onCancel }: PlaylistNameModalProps) {
     const [name, setName] = useState(initialName);
     const [error, setError] = useState("");
+    const [isSaving, setIsSaving] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
 
     function closeModal(isSaved = false) {
@@ -35,8 +36,11 @@ function PlaylistNameModal({ title, submitText, initialName = "", note, onSubmit
         return () => document.removeEventListener("keydown", handleKey);
     });
 
-    function handleSubmit(event: FormEvent) {
+    async function handleSubmit(event: FormEvent) {
         event.preventDefault();
+        if (isSaving) {
+            return;
+        }
         const value = name.trim();
         if (value === "") {
             setError("Введите название");
@@ -46,11 +50,15 @@ function PlaylistNameModal({ title, submitText, initialName = "", note, onSubmit
             setError("Название длиннее 80 символов");
             return;
         }
+        setError("");
+        setIsSaving(true);
         try {
-            onSubmit(value);
+            await onSubmit(value);
             closeModal(true);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Не удалось сохранить");
+        } finally {
+            setIsSaving(false);
         }
     }
 
@@ -70,8 +78,8 @@ function PlaylistNameModal({ title, submitText, initialName = "", note, onSubmit
                 </label>
                 {error && <p className="auth-error">{error}</p>}
                 <div className="track-edit-actions">
-                    <button type="button" className="button outline-light track-edit-button" onClick={() => closeModal()}>Отмена</button>
-                    <button type="submit" className="button accent track-edit-button">{submitText}</button>
+                    <button type="button" className="button outline-light track-edit-button" disabled={isSaving} onClick={() => closeModal()}>Отмена</button>
+                    <button type="submit" className="button accent track-edit-button" disabled={isSaving}>{submitText}</button>
                 </div>
             </form>
         </div>

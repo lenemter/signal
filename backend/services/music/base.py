@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from typing import ClassVar, Self
+
 from .dto import (
     AlbumDTO,
     ArtistDTO,
@@ -30,6 +31,7 @@ class BaseMusicAdapter(ABC):
         query: str,
         types: frozenset[SearchType] = frozenset({SearchType.TRACK}),
         limit: int = 10,
+        offset: int = 0,
     ) -> SearchResultDTO: ...
 
     @abstractmethod
@@ -61,6 +63,14 @@ class BaseMusicAdapter(ABC):
         """Fetch user's playlists for this service."""
         return []
 
+    def get_user_albums(
+        self,
+        account_id: str | None = None,
+        limit: int = 50,
+    ) -> list[AlbumDTO]:
+        """Fetch user's saved albums for this service."""
+        return []
+
     def get_user_favorites(
         self,
         account_id: str | None = None,
@@ -76,6 +86,32 @@ class BaseMusicAdapter(ABC):
     ) -> bool:
         """Like or unlike a track in this service. Returns True if succeeded."""
         return False
+
+    def get_similar_tracks(
+        self,
+        service_id: str,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        """Fetch tracks similar to the given track ID in this service."""
+        return []
+
+    def get_personal_recommendations(
+        self,
+        limit: int = 30,
+    ) -> list[TrackDTO]:
+        """Fetch personalized recommendations/wave tracks for the authenticated user."""
+        return []
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        """Fetch artist-radio tracks seeded by an artist ID/name or one of their tracks."""
+        return []
 
     def close(self) -> None: ...
     def __enter__(self) -> Self: return self

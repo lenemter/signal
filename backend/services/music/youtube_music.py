@@ -13,25 +13,40 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar
 
 from ytmusicapi import LikeStatus, OAuthCredentials, YTMusic
 from ytmusicapi.exceptions import YTMusicError
 
 from .base import AdapterError, BaseMusicAdapter
+from .dto import (
+    AlbumDTO,
+    ArtistDTO,
+    ArtistProfileDTO,
+    ErrorKind,
+    PlaybackDTO,
+    PlaybackKind,
+    PlaylistDTO,
+    SearchResultDTO,
+    SearchType,
+    Service,
+    TrackDTO,
+)
 from .youtube_data_api import YouTubeDataApi
-from .dto import (ArtistDTO, ErrorKind, PlaybackDTO, PlaybackKind,
-                  PlaylistDTO, SearchResultDTO, SearchType, Service, TrackDTO)
 
 log = logging.getLogger(__name__)
 
 _WEB_URL = "https://music.youtube.com"
+_ARTIST_PROFILE_CACHE_TTL = 1800.0
+_ARTIST_PROFILE_CACHE: dict[str, tuple[float, ArtistProfileDTO]] = {}
 
 _SEARCH_FILTERS: dict[SearchType, Any] = {
     SearchType.TRACK: "songs",
     SearchType.ARTIST: "artists",
+    SearchType.ALBUM: "albums",
     SearchType.PLAYLIST: "playlists",
 }
 
@@ -76,6 +91,10 @@ def _translate_errors() -> Iterator[None]:
         if kind is ErrorKind.UNKNOWN:
             kind = ErrorKind.UNAVAILABLE
         raise AdapterError(kind, msg, status) from e
+    except Exception as e:
+        msg = str(e)
+        kind, status = _kind_from_message(msg)
+        raise AdapterError(kind, msg, status) from e
 
 
 _COVER_SIZE = 1200
@@ -115,7 +134,8 @@ def _artist_refs(item: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]
     return names, (ids if names and len(ids) == len(names) else ())
 
 
-def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = None) -> TrackDTO | None:
+def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = None,
+              fallback_artwork_url: str | None = None) -> TrackDTO | None:
     if not item:
         return None
     vid = item.get("videoId")
@@ -140,7 +160,7 @@ def _to_track(item: dict[str, Any] | None, *, direct_audio_url: str | None = Non
         playback=PlaybackDTO(kind=PlaybackKind.YOUTUBE_IFRAME, ref=vid) if is_playable else None,
         direct_audio_url=direct_audio_url,
         external_url=f"{_WEB_URL}/watch?v={vid}",
-        artwork_url=_best_thumbnail(item.get("thumbnails") or item.get("thumbnail")),
+        artwork_url=_best_thumbnail(item.get("thumbnails") or item.get("thumbnail")) or fallback_artwork_url,
     )
 
 
@@ -159,6 +179,50 @@ def _to_artist(item: dict[str, Any] | None, *, channel_id: str | None = None) ->
         name=str(name),
         artwork_url=_best_thumbnail(item.get("thumbnails")),
         external_url=f"{_WEB_URL}/channel/{cid}",
+    )
+
+
+def _parse_year(value: Any) -> int | None:
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, str):
+        m = re.search(r"\b(19|20)\d{2}\b", value)
+        if m:
+            return int(m.group(0))
+    return None
+
+
+def _to_album(item: dict[str, Any] | None, *, tracks: tuple[TrackDTO, ...] | None = None,
+              browse_id: str | None = None) -> AlbumDTO | None:
+    if not item:
+        return None
+    aid = str(browse_id or item.get("browseId") or item.get("id") or "").strip()
+    title = item.get("title")
+    if not aid or not title:
+        return None
+
+    names, _ = _artist_refs(item)
+    artist_display = ", ".join(names) if names else None
+    year = _parse_year(item.get("year"))
+
+    count = item.get("trackCount")
+    if not isinstance(count, int):
+        count = len(tracks) if tracks is not None else None
+
+    parts = [p for p in (artist_display, str(year) if year else None) if p]
+    subtitle = " · ".join(parts) if parts else "Альбом"
+
+    return AlbumDTO(
+        service=Service.YOUTUBE,
+        service_id=aid,
+        title=str(title),
+        subtitle=subtitle,
+        artist=artist_display,
+        year=year,
+        tracks_count=count,
+        artwork_url=_best_thumbnail(item.get("thumbnails")),
+        external_url=f"{_WEB_URL}/browse/{aid}",
+        tracks=tracks,
     )
 
 
@@ -269,30 +333,39 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         self._data_api: YouTubeDataApi | None = None
 
     def search(self, query: str, types: frozenset[SearchType] = frozenset({SearchType.TRACK}),
-               limit: int = 10) -> SearchResultDTO:
+               limit: int = 10, offset: int = 0) -> SearchResultDTO:
         query = query.strip()
         if not query or limit <= 0:
             return SearchResultDTO(query=query)
 
+        cur_offset = max(offset, 0)
+        fetch_limit = min(cur_offset + limit, 200)
         tracks: tuple[TrackDTO, ...] = ()
         artists: tuple[ArtistDTO, ...] = ()
+        albums: tuple[AlbumDTO, ...] = ()
         playlists: tuple[PlaylistDTO, ...] = ()
+        has_more = False
 
         for search_type in SearchType:
             if search_type not in types or search_type not in _SEARCH_FILTERS:
                 continue
             with _translate_errors():
                 items = self._yt.search(query, filter=_SEARCH_FILTERS[search_type],
-                                        limit=limit, ignore_spelling=True)
+                                        limit=fetch_limit, ignore_spelling=True)
             items = [i for i in items or [] if isinstance(i, dict)]
+            if len(items) >= cur_offset + limit and fetch_limit < 200:
+                has_more = True
+            page_items = items[cur_offset : cur_offset + limit]
             if search_type is SearchType.TRACK:
-                tracks = tuple(dt for i in items if (dt := _to_track(i)))[:limit]
+                tracks = tuple(dt for i in page_items if (dt := _to_track(i)))[:limit]
             elif search_type is SearchType.ARTIST:
-                artists = tuple(da for i in items if (da := _to_artist(i)))[:limit]
+                artists = tuple(da for i in page_items if (da := _to_artist(i)))[:limit]
+            elif search_type is SearchType.ALBUM:
+                albums = tuple(dalb for i in page_items if (dalb := _to_album(i)))[:limit]
             else:
-                playlists = tuple(dp for i in items if (dp := _to_playlist(i)))[:limit]
+                playlists = tuple(dp for i in page_items if (dp := _to_playlist(i)))[:limit]
 
-        return SearchResultDTO(query=query, tracks=tracks, artists=artists, playlists=playlists)
+        return SearchResultDTO(query=query, tracks=tracks, artists=artists, albums=albums, playlists=playlists, has_more=has_more)
 
     def get_track(self, service_id: str) -> TrackDTO | None:
         vid = service_id.partition(":")[0].strip()
@@ -325,6 +398,82 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
             raise
         return _to_artist(data, channel_id=cid)
 
+    def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
+        cid = service_id.strip()
+        if not _CHANNEL_ID_RE.search(cid):
+            raise AdapterError(ErrorKind.UNKNOWN, f"Некорректный id артиста {service_id!r}, ожидается 'UC...'")
+        now = time.monotonic()
+        cached = _ARTIST_PROFILE_CACHE.get(cid)
+        if cached and (now - cached[0]) < _ARTIST_PROFILE_CACHE_TTL:
+            return cached[1]
+        try:
+            with _translate_errors():
+                data = self._yt.get_artist(cid)
+        except AdapterError as e:
+            if e.kind is ErrorKind.UNAVAILABLE:
+                return None
+            raise
+        if not data:
+            return None
+        artist_dto = _to_artist(data, channel_id=cid)
+        if artist_dto is None:
+            return None
+
+        albums: list[AlbumDTO] = []
+        seen_album_ids: set[str] = set()
+        for group_key, default_type in (("albums", "Альбом"), ("singles", "Сингл")):
+            raw_items = (data.get(group_key) or {}).get("results") or []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                enriched = dict(item)
+                if not enriched.get("artists"):
+                    enriched["artists"] = [{"name": artist_dto.name, "id": cid}]
+                alb = _to_album(enriched)
+                if alb and alb.service_id not in seen_album_ids:
+                    seen_album_ids.add(alb.service_id)
+                    if not item.get("year") and default_type == "Сингл":
+                        alb = alb.model_copy(update={"subtitle": f"{artist_dto.name} · сингл"})
+                    albums.append(alb)
+
+        raw_songs = (data.get("songs") or {}).get("results") or []
+        top_tracks = tuple(dt for item in raw_songs[:15] if isinstance(item, dict) and (dt := _to_track(item)))
+
+        raw_related = (data.get("related") or {}).get("results") or []
+        related = tuple(da for item in raw_related[:10] if isinstance(item, dict) and (da := _to_artist(item)))
+
+        desc = data.get("description")
+
+        profile = ArtistProfileDTO(
+            artist=artist_dto,
+            description=str(desc).strip() if isinstance(desc, str) and desc.strip() else None,
+            albums=tuple(albums[:40]),
+            top_tracks=top_tracks,
+            related_artists=related,
+        )
+        if len(_ARTIST_PROFILE_CACHE) >= 200:
+            _ARTIST_PROFILE_CACHE.clear()
+        _ARTIST_PROFILE_CACHE[cid] = (now, profile)
+        return profile
+
+    def get_album(self, service_id: str) -> AlbumDTO | None:
+        aid = service_id.strip()
+        if not aid:
+            raise AdapterError(ErrorKind.UNKNOWN, "Пустой id альбома")
+        try:
+            with _translate_errors():
+                data = self._yt.get_album(aid)
+        except AdapterError as e:
+            if e.kind is ErrorKind.UNAVAILABLE:
+                return None
+            raise
+        if not data:
+            return None
+        album_cover = _best_thumbnail(data.get("thumbnails"))
+        items = [t for t in data.get("tracks") or [] if isinstance(t, dict)]
+        tracks = tuple(d for i in items if (d := _to_track(i, fallback_artwork_url=album_cover)))
+        return _to_album(data, tracks=tracks, browse_id=aid)
+
     def get_playlist(self, service_id: str) -> PlaylistDTO | None:
         pid = service_id.strip().removeprefix("VL")
         if not pid:
@@ -334,7 +483,7 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 playlist = self._data_api.playlist(pid, limit=self._playlist_limit)
                 if playlist is not None:
                     return playlist
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 log.warning("YouTube Data API playlist failed, falling back to public API: %s", e)
         try:
             with _translate_errors():
@@ -360,12 +509,12 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
             if token:
                 try:
                     auth_val = json.loads(token)
-                except Exception:
+                except (ValueError, TypeError):
                     auth_val = token
             elif extra_data:
                 try:
                     auth_val = json.loads(extra_data)
-                except Exception:
+                except (ValueError, TypeError):
                     auth_val = extra_data
             if isinstance(auth_val, dict) and "refresh_token" in auth_val:
                 client_id = os.environ.get("YOUTUBE_CLIENT_ID")
@@ -377,7 +526,7 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 adapter._data_api = YouTubeDataApi(auth_val, client_id, client_secret)
                 return adapter
             return cls(auth=auth_val)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             log.warning("Failed to initialize user YouTube adapter: %s", e)
             return None
 
@@ -386,39 +535,38 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         account_id: str | None = None,
         limit: int = 50,
     ) -> list[PlaylistDTO]:
-        if self._data_api is not None:
-            try:
-                return self._data_api.user_playlists(limit=None)
-            except Exception as e:
-                log.warning("Failed to fetch YouTube playlists via Data API: %s", e)
-                return []
         with _translate_errors():
-            try:
-                items = self._yt.get_library_playlists(limit=limit) or []
-                return [p_dto for i in items if (p_dto := _to_playlist(i)) is not None]
-            except Exception as e:
-                log.warning("Failed to fetch YouTube playlists: %s", e)
-                return []
+            if self._data_api is not None:
+                return self._data_api.user_playlists(limit=None)
+            items = self._yt.get_library_playlists(limit=limit) or []
+            return [p_dto for i in items if (p_dto := _to_playlist(i)) is not None]
 
     def get_user_favorites(
         self,
         account_id: str | None = None,
         limit: int = 50,
     ) -> list[TrackDTO]:
-        if self._data_api is not None:
-            try:
-                return self._data_api.liked_tracks(limit=limit)
-            except Exception as e:
-                log.warning("Failed to fetch YouTube favorites via Data API: %s", e)
-                return []
         with _translate_errors():
-            try:
-                liked = self._yt.get_liked_songs(limit=limit) or {}
-                items = liked.get("tracks") or []
-                return [t_dto for i in items if (t_dto := _to_track(i)) is not None][:limit]
-            except Exception as e:
-                log.warning("Failed to fetch YouTube favorites: %s", e)
-                return []
+            if self._data_api is not None:
+                return self._data_api.liked_tracks(limit=limit)
+            liked = self._yt.get_liked_songs(limit=limit) or {}
+            items = liked.get("tracks") or []
+            return [t_dto for i in items if (t_dto := _to_track(i)) is not None][:limit]
+
+    def sync_user_favorites(
+        self,
+        known_latest_added_at: str | None = None,
+        known_total: int | None = None,
+        max_items: int = 500,
+    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool] | None:
+        if self._data_api is None:
+            return None
+        with _translate_errors():
+            return self._data_api.sync_liked_tracks(
+                known_latest_added_at=known_latest_added_at,
+                known_total=known_total,
+                max_items=max_items,
+            )
 
     def set_track_like(
         self,
@@ -430,6 +578,123 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 rating = LikeStatus.LIKE if liked else LikeStatus.INDIFFERENT
                 self._yt.rate_song(service_id, rating=rating)
                 return True
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 log.warning("Failed to sync YouTube like: %s", e)
                 return False
+
+    def get_similar_tracks(
+        self,
+        service_id: str,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if not service_id or limit <= 0:
+            return []
+        try:
+            with _translate_errors():
+                watch = self._yt.get_watch_playlist(
+                    videoId=service_id,
+                    limit=min(limit + 1, 50),
+                    radio=True,
+                )
+        except AdapterError as e:
+            log.warning("YouTube Music get_watch_playlist failed for %s: %s", service_id, e)
+            return []
+        raw_tracks = (watch or {}).get("tracks") or []
+        out: list[TrackDTO] = []
+        for item in raw_tracks:
+            if not isinstance(item, dict):
+                continue
+            if item.get("videoId") == service_id:
+                continue
+            if (t_dto := _to_track(item)) is not None:
+                out.append(t_dto)
+                if len(out) >= limit:
+                    break
+        return out
+
+    def get_personal_recommendations(
+        self,
+        limit: int = 30,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+
+        # Prefer personalized radio from user's YouTube liked songs (returns tracks with durations)
+        try:
+            with _translate_errors():
+                liked = self._yt.get_liked_songs(limit=5) or {}
+            liked_tracks = liked.get("tracks") or []
+            seed_ids = [
+                str(t["videoId"])
+                for t in liked_tracks
+                if isinstance(t, dict) and t.get("videoId")
+            ][:3]
+            seen_ids.update(seed_ids)
+            per_seed = max(6, (limit // len(seed_ids)) + 2) if seed_ids else 0
+            for vid in seed_ids:
+                for t_dto in self.get_similar_tracks(vid, limit=per_seed):
+                    if t_dto.service_id not in seen_ids:
+                        seen_ids.add(t_dto.service_id)
+                        out.append(t_dto)
+                        if len(out) >= limit:
+                            return out
+        except AdapterError as e:
+            log.debug("YouTube Music liked-based recommendations skipped: %s", e)
+
+        try:
+            with _translate_errors():
+                shelves = self._yt.get_home(limit=4) or []
+        except AdapterError as e:
+            log.warning("YouTube Music get_home failed: %s", e)
+            return out
+
+        for shelf in shelves:
+            if not isinstance(shelf, dict):
+                continue
+            for item in shelf.get("contents") or []:
+                if not isinstance(item, dict) or not item.get("videoId"):
+                    continue
+                if (candidate := _to_track(item)) is not None and candidate.service_id not in seen_ids:
+                    seen_ids.add(candidate.service_id)
+                    out.append(candidate)
+                    if len(out) >= limit:
+                        return out
+        return out
+
+    def get_artist_radio(
+        self,
+        artist_id: str,
+        *,
+        artist_name: str | None = None,
+        seed_track_id: str | None = None,
+        limit: int = 20,
+    ) -> list[TrackDTO]:
+        if limit <= 0:
+            return []
+        seed_vid = seed_track_id
+        profile_tracks: list[TrackDTO] = []
+        if not seed_vid and artist_id:
+            try:
+                profile = self.get_artist_profile(artist_id)
+                if profile and profile.top_tracks:
+                    profile_tracks = list(profile.top_tracks)
+                    seed_vid = profile_tracks[0].service_id
+            except AdapterError as e:
+                log.warning("YouTube Music artist radio profile fallback failed for %s: %s", artist_id, e)
+
+        out: list[TrackDTO] = []
+        seen_ids: set[str] = set()
+        if seed_vid:
+            for t in self.get_similar_tracks(seed_vid, limit=limit):
+                if t.service_id not in seen_ids:
+                    seen_ids.add(t.service_id)
+                    out.append(t)
+        for t in profile_tracks:
+            if len(out) >= limit:
+                break
+            if t.service_id not in seen_ids:
+                seen_ids.add(t.service_id)
+                out.append(t)
+        return out[:limit]

@@ -1,9 +1,15 @@
 from __future__ import annotations
 
-from enum import Enum
+import zlib
+from enum import Enum, StrEnum
 from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+def stable_numeric_id(key: str) -> int:
+    """Return a deterministic positive integer ID for a string key across processes."""
+    return zlib.crc32(key.encode("utf-8")) % 10_000_000 + 1
 
 
 class PlaybackKind(str, Enum):
@@ -15,7 +21,7 @@ class PlaybackKind(str, Enum):
     DIRECT_URL = "direct_url"                # direct web url to mp3/audio
 
 
-class Service(str, Enum):
+class Service(StrEnum):
     YOUTUBE = "youtube"
     SOUNDCLOUD = "soundcloud"
     SPOTIFY = "spotify"
@@ -40,22 +46,6 @@ SERVICE_NAME_MAP: dict[Service, str] = {
     Service.YOUTUBE: "YouTube",
     Service.VK: "VK Музыка",
     Service.LOCAL: "Локальные файлы",
-}
-
-CODE_TO_SERVICE_MAP: dict[str, Service] = {
-    "ЯМ": Service.YANDEX,
-    "SP": Service.SPOTIFY,
-    "SC": Service.SOUNDCLOUD,
-    "YT": Service.YOUTUBE,
-    "VK": Service.VK,
-    "yandex": Service.YANDEX,
-    "spotify": Service.SPOTIFY,
-    "soundcloud": Service.SOUNDCLOUD,
-    "youtube": Service.YOUTUBE,
-    "vk": Service.VK,
-    "вк": Service.VK,
-    "ФАЙЛ": Service.LOCAL,
-    "local": Service.LOCAL,
 }
 
 
@@ -114,7 +104,7 @@ class TrackDTO(BaseModel):
         source_code = SERVICE_CODE_MAP.get(self.service, str(self.service.value).upper()[:2])
         all_sources = list(self.sources) if self.sources else [source_code]
 
-        stable_id = numeric_id if numeric_id is not None else (abs(hash(self.track_key)) % 10_000_000 + 1)
+        stable_id = numeric_id if numeric_id is not None else stable_numeric_id(self.track_key)
 
         return {
             "id": stable_id,
@@ -154,6 +144,16 @@ class ArtistDTO(BaseModel):
     external_url: str | None = None
 
 
+class ArtistProfileDTO(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    artist: ArtistDTO
+    description: str | None = None
+    albums: tuple[AlbumDTO, ...] = ()
+    top_tracks: tuple[TrackDTO, ...] = ()
+    related_artists: tuple[ArtistDTO, ...] = ()
+
+
 class AlbumDTO(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -170,7 +170,7 @@ class AlbumDTO(BaseModel):
 
     def to_frontend_dict(self, numeric_id: int | None = None) -> dict[str, Any]:
         album_key = f"{self.service.value}:{self.service_id}"
-        stable_id = numeric_id if numeric_id is not None else (abs(hash(album_key)) % 10_000_000 + 1)
+        stable_id = numeric_id if numeric_id is not None else stable_numeric_id(album_key)
         sub = self.subtitle or (f"{self.artist} · альбом" if self.artist else "Альбом")
         tracks_data = [t.to_frontend_dict() for t in self.tracks] if self.tracks else None
         return {
@@ -206,7 +206,7 @@ class PlaylistDTO(BaseModel):
 
     def to_frontend_dict(self, numeric_id: int | None = None) -> dict[str, Any]:
         playlist_key = f"{self.service.value}:{self.service_id}"
-        stable_id = numeric_id if numeric_id is not None else (abs(hash(playlist_key)) % 10_000_000 + 1)
+        stable_id = numeric_id if numeric_id is not None else stable_numeric_id(playlist_key)
         tracks_data = [t.to_frontend_dict() for t in self.tracks] if self.tracks else None
         return {
             "id": stable_id,
@@ -259,3 +259,4 @@ class SearchResultDTO(BaseModel):
     albums: tuple[AlbumDTO, ...] = ()
     playlists: tuple[PlaylistDTO, ...] = ()
     errors: tuple[ServiceErrorDTO, ...] = ()
+    has_more: bool = False

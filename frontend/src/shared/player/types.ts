@@ -15,5 +15,5 @@ export type PlayerEngine = {
 }
 
 export type PlaybackSource =
-    | { kind: "audio" | "youtube" | "soundcloud", src: string }
+    | { kind: "audio" | "youtube" | "soundcloud" | "spotify", src: string }
     | { kind: "unsupported", message: string, externalUrl?: string }

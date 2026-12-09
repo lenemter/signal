@@ -19,19 +19,19 @@ from services.music.vk import (
 
 
 def make_song(**kw):
-    data = dict(
-        track_id=111, owner_id=222, title="Song", artist="Artist",
-        url="https://cdn.test/a.mp3", duration=180,
-    )
+    data = {
+        "track_id": 111, "owner_id": 222, "title": "Song", "artist": "Artist",
+        "url": "https://cdn.test/a.mp3", "duration": 180,
+    }
     data.update(kw)
     return SimpleNamespace(**data)
 
 
 def make_playlist(**kw):
-    data = dict(
-        owner_id=1, playlist_id=2, title="My PL", description="desc",
-        count=1, photo="https://cdn.test/p.jpg", access_key=None,
-    )
+    data = {
+        "owner_id": 1, "playlist_id": 2, "title": "My PL", "description": "desc",
+        "count": 1, "photo": "https://cdn.test/p.jpg", "access_key": None,
+    }
     data.update(kw)
     return SimpleNamespace(**data)
 
@@ -63,32 +63,27 @@ def test_audio_ref():
 
 
 def test_translate_errors_maps_exceptions():
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise Timeout("slow")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise Timeout("slow")
     assert exc.value.kind == ErrorKind.TIMEOUT
 
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise RequestException("net")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise RequestException("net")
     assert exc.value.kind == ErrorKind.UNAVAILABLE
 
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise OSError("disk")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise OSError("disk")
     assert exc.value.kind == ErrorKind.UNAVAILABLE
 
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise KeyError("x")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise KeyError("x")
     assert exc.value.kind == ErrorKind.UNKNOWN
 
 
 def test_translate_errors_passes_adapter_error_through():
     original = AdapterError(ErrorKind.AUTH_FAILED, "no", 401)
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise original
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise original
     assert exc.value is original
 
 
@@ -109,11 +104,13 @@ def test_to_track_basic():
 
 def test_to_track_with_url():
     dto = _to_track(make_song(), with_url=True)
+    assert dto is not None
     assert dto.direct_audio_url == "https://cdn.test/a.mp3"
 
 
 def test_to_track_without_url_is_not_playable():
     dto = _to_track(make_song(url=""), with_url=True)
+    assert dto is not None
     assert dto.is_playable is False
     assert dto.direct_audio_url is None
 
@@ -127,12 +124,14 @@ def test_to_track_invalid_returns_none():
 
 def test_to_track_no_artist_and_duration():
     dto = _to_track(make_song(artist=None, duration=None))
+    assert dto is not None
     assert dto.artists == ()
     assert dto.duration_ms is None
 
 
 def test_to_playlist():
     dto = _to_playlist(make_playlist())
+    assert dto is not None
     assert dto.service_id == "1_2"
     assert dto.title == "My PL"
     assert dto.tracks_count == 1
@@ -142,6 +141,7 @@ def test_to_playlist():
 
 def test_to_playlist_with_access_key():
     dto = _to_playlist(make_playlist(access_key="abc"))
+    assert dto is not None
     assert dto.service_id == "1_2_abc"
 
 
@@ -194,7 +194,7 @@ def test_search_tracks(adapter, vk):
     vk.search_songs_by_text.return_value = [make_song(), make_song(track_id=112)]
     result = adapter.search("query", limit=5)
     assert [t.service_id for t in result.tracks] == ["222_111", "222_112"]
-    vk.search_songs_by_text.assert_called_once_with("query", count=5)
+    vk.search_songs_by_text.assert_called_once_with("query", count=5, offset=0)
 
 
 def test_search_respects_limit(adapter, vk):
@@ -286,9 +286,13 @@ def test_get_user_favorites_without_account_id(adapter, vk):
     vk.get_songs_by_userid.assert_not_called()
 
 
-def test_get_user_favorites_swallows_errors(adapter, vk):
-    vk.get_songs_by_userid.side_effect = RuntimeError("boom")
-    assert adapter.get_user_favorites(account_id="222") == []
+def test_get_user_favorites_raises_adapter_error(adapter, vk):
+    from vkpymusic.vk_api import VkApiException
+
+    vk.get_songs_by_userid.side_effect = VkApiException(5, "invalid token", {})
+    with pytest.raises(AdapterError) as exc:
+        adapter.get_user_favorites(account_id="222")
+    assert exc.value.kind is ErrorKind.AUTH_FAILED
 
 
 def test_get_user_playlists(adapter, vk):
@@ -297,6 +301,15 @@ def test_get_user_playlists(adapter, vk):
     assert len(result) == 1
     vk.get_playlists_by_userid.assert_called_once_with(222, count=50)
     assert adapter.get_user_playlists(account_id=None) == []
+
+
+def test_get_user_playlists_raises_adapter_error(adapter, vk):
+    from requests import RequestException
+
+    vk.get_playlists_by_userid.side_effect = RequestException("network error")
+    with pytest.raises(AdapterError) as exc:
+        adapter.get_user_playlists(account_id="222")
+    assert exc.value.kind is ErrorKind.UNAVAILABLE
 
 
 # ---------- лайки ----------
@@ -337,9 +350,11 @@ def test_save_mp3_downloads_and_caches(adapter, vk, tmp_path):
 def test_save_mp3_http_error(adapter, vk, tmp_path):
     vk.get_songs_by_id.return_value = [make_song()]
     response = SimpleNamespace(status_code=403, content=b"")
-    with patch("services.music.vk.curl_requests.get", return_value=response):
-        with pytest.raises(AdapterError) as exc:
-            adapter.save_mp3("222_111", tmp_path)
+    with (
+        patch("services.music.vk.curl_requests.get", return_value=response),
+        pytest.raises(AdapterError) as exc,
+    ):
+        adapter.save_mp3("222_111", tmp_path)
     assert exc.value.kind == ErrorKind.UNAVAILABLE
     assert not (tmp_path / "222_111.mp3").exists()
 
@@ -354,3 +369,21 @@ def test_save_mp3_no_url(adapter, vk, tmp_path):
 def test_save_mp3_track_not_found(adapter, vk, tmp_path):
     vk.get_songs_by_id.return_value = []
     assert adapter.save_mp3("222_111", tmp_path) is None
+
+
+def test_search_albums(adapter, vk):
+    vk.search_albums_by_text.return_value = [make_playlist(title="VK Album")]
+    result = adapter.search("album", types=frozenset({SearchType.ALBUM}), limit=5)
+    assert len(result.albums) == 1
+    assert result.albums[0].title == "VK Album"
+    vk.search_albums_by_text.assert_called_once_with("album", count=5, offset=0)
+
+
+def test_get_album(adapter, vk):
+    vk.get_playlists_by_userid.return_value = [make_playlist(title="VK Album", count=1)]
+    vk.get_songs_by_playlist_id.return_value = [make_song()]
+    alb = adapter.get_album("1_2")
+    assert alb is not None
+    assert alb.title == "VK Album"
+    assert alb.tracks is not None
+    assert len(alb.tracks) == 1

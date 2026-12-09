@@ -15,6 +15,7 @@ type AddToPlaylistModalProps = {
 
 function AddToPlaylistModal({ track, playlists, onCreateNew, onClose }: AddToPlaylistModalProps) {
     const [isClosing, setIsClosing] = useState(false);
+    const [isBusy, setIsBusy] = useState(false);
     const [error, setError] = useState("");
     const own = playlists.filter((playlist) => playlist.kind === "user");
     const stored = getUserPlaylists();
@@ -37,21 +38,34 @@ function AddToPlaylistModal({ track, playlists, onCreateNew, onClose }: AddToPla
         return () => document.removeEventListener("keydown", handleKey);
     });
 
-    function addTo(playlistId: string) {
+    async function addTo(playlistId: string) {
+        if (isBusy) {
+            return;
+        }
+        setError("");
+        setIsBusy(true);
         try {
-            addTrackToPlaylist(playlistId, track);
+            await addTrackToPlaylist(playlistId, track);
             closeModal();
         } catch (err) {
             setError(err instanceof Error ? err.message : "Не удалось добавить");
+        } finally {
+            setIsBusy(false);
         }
     }
 
-    function removeFrom(playlistId: string) {
+    async function removeFrom(playlistId: string) {
+        if (isBusy) {
+            return;
+        }
         setError("");
+        setIsBusy(true);
         try {
-            removeTrackFromPlaylist(playlistId, track);
+            await removeTrackFromPlaylist(playlistId, track);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Не удалось убрать");
+        } finally {
+            setIsBusy(false);
         }
     }
 
@@ -76,12 +90,12 @@ function AddToPlaylistModal({ track, playlists, onCreateNew, onClose }: AddToPla
                         </button>
                     </li>
                     {own.map((playlist) => {
-                        const id = playlist.id.slice("user:".length);
+                        const id = playlist.playlistId;
                         const storedPlaylist = stored.find((item) => item.id === id);
                         const isAdded = storedPlaylist ? hasTrack(storedPlaylist, track) : false;
                         return (
                             <li key={playlist.id} className="playlist-pick-row">
-                                <button className="playlist-pick-item" disabled={isAdded} onClick={() => addTo(id)}>
+                                <button className="playlist-pick-item" disabled={isAdded || isBusy} onClick={() => addTo(id)}>
                                     <PlaylistCover key={playlist.id} playlist={playlist} size="small"/>
                                     <span className="track-info">
                                         <span className="track-title">{playlist.name}</span>
@@ -92,6 +106,7 @@ function AddToPlaylistModal({ track, playlists, onCreateNew, onClose }: AddToPla
                                     <button
                                         type="button"
                                         className="playlist-pick-remove"
+                                        disabled={isBusy}
                                         title={"Убрать трек из «" + playlist.name + "»"}
                                         onClick={() => removeFrom(id)}
                                     >

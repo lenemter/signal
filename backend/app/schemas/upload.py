@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+
+from pydantic import BaseModel
 
 
 class UserFileRead(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     id: int
     name: str
     artist: str
@@ -15,13 +14,8 @@ class UserFileRead(BaseModel):
     size: float
     audio_url: str
     cover_url: str | None = None
-    created_at: datetime
-
-    # Aliases / additional fields for seamless frontend UserFile compatibility
-    cover: str | None = None
-    audioUrl: str | None = Field(default=None, alias="audioUrl")
     is_edited: bool = False
-    isEdited: bool = Field(default=False, alias="isEdited")
+    created_at: datetime
 
 
 class TrackEditRequest(BaseModel):

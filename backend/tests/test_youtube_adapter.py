@@ -94,20 +94,17 @@ def test_kind_from_message():
 
 
 def test_translate_errors():
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise YTMusicError("HTTP 429")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise YTMusicError("HTTP 429")
     assert exc.value.kind == ErrorKind.RATE_LIMIT
     assert exc.value.status_code == 429
 
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise TimeoutError("slow")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise TimeoutError("slow")
     assert exc.value.kind == ErrorKind.TIMEOUT
 
-    with pytest.raises(AdapterError) as exc:
-        with _translate_errors():
-            raise OSError("boom")
+    with pytest.raises(AdapterError) as exc, _translate_errors():
+        raise OSError("boom")
     assert exc.value.kind == ErrorKind.UNAVAILABLE
 
 
@@ -124,17 +121,21 @@ def test_to_track():
     assert dto.album == "Album"
     assert dto.duration_ms == 212_000
     assert dto.artwork_url == "https://img/big"
+    assert dto.playback is not None
     assert dto.playback.kind == PlaybackKind.YOUTUBE_IFRAME
     assert dto.playback.ref == VIDEO_ID
     assert dto.external_url == f"https://music.youtube.com/watch?v={VIDEO_ID}"
 
 
 def test_to_track_album_as_string():
-    assert _to_track(make_item(album="Plain")).album == "Plain"
+    dto = _to_track(make_item(album="Plain"))
+    assert dto is not None
+    assert dto.album == "Plain"
 
 
 def test_to_track_unavailable_has_no_playback():
     dto = _to_track(make_item(isAvailable=False))
+    assert dto is not None
     assert dto.is_playable is False
     assert dto.playback is None
 
@@ -147,11 +148,14 @@ def test_to_track_invalid_returns_none():
 
 
 def test_to_track_keeps_direct_audio_url():
-    assert _to_track(make_item(), direct_audio_url="https://a").direct_audio_url == "https://a"
+    dto = _to_track(make_item(), direct_audio_url="https://a")
+    assert dto is not None
+    assert dto.direct_audio_url == "https://a"
 
 
 def test_to_artist():
     dto = _to_artist({"name": "Queen", "browseId": CHANNEL_ID, "thumbnails": make_item()["thumbnails"]})
+    assert dto is not None
     assert dto.service_id == CHANNEL_ID
     assert dto.name == "Queen"
     assert dto.artwork_url == "https://img/big"
@@ -159,7 +163,9 @@ def test_to_artist():
 
 
 def test_to_artist_explicit_channel_id_and_invalid():
-    assert _to_artist({"name": "Q"}, channel_id=CHANNEL_ID).service_id == CHANNEL_ID
+    dto = _to_artist({"name": "Q"}, channel_id=CHANNEL_ID)
+    assert dto is not None
+    assert dto.service_id == CHANNEL_ID
     assert _to_artist({"name": "Q"}) is None
     assert _to_artist({"browseId": CHANNEL_ID}) is None
     assert _to_artist(None) is None
@@ -170,6 +176,7 @@ def test_to_playlist():
         "id": "VLPL123", "title": "Mix", "author": {"name": "Me"},
         "trackCount": 5, "thumbnails": make_item()["thumbnails"],
     })
+    assert dto is not None
     assert dto.service_id == "PL123"  # префикс VL отбрасывается
     assert dto.title == "Mix"
     assert dto.owner_name == "Me"
@@ -178,8 +185,14 @@ def test_to_playlist():
 
 
 def test_to_playlist_item_count_string_and_invalid():
-    assert _to_playlist({"playlistId": "PL1", "title": "T", "itemCount": "12 songs"}).tracks_count == 12
-    assert _to_playlist({"playlistId": "PL1", "title": "T", "itemCount": "1,234 songs"}).tracks_count == 1234
+    dto = _to_playlist({"playlistId": "PL1", "title": "T", "itemCount": "12 songs"})
+    assert dto is not None
+    assert dto.tracks_count == 12
+
+    dto = _to_playlist({"playlistId": "PL1", "title": "T", "itemCount": "1,234 songs"})
+    assert dto is not None
+    assert dto.tracks_count == 1234
+
     assert _to_playlist({"playlistId": "PL1", "title": ""}) is None
     assert _to_playlist({"title": "T"}) is None
     assert _to_playlist(None) is None
@@ -187,7 +200,9 @@ def test_to_playlist_item_count_string_and_invalid():
 
 def test_to_playlist_count_from_tracks():
     track = _to_track(make_item())
+    assert track is not None
     dto = _to_playlist({"id": "PL1", "title": "T"}, tracks=(track,))
+    assert dto is not None
     assert dto.tracks_count == 1
 
 
@@ -234,6 +249,7 @@ def test_get_track_resolves_audio_url(yt):
     yt.get_watch_playlist.return_value = {"tracks": [make_item()]}
     with patch("services.music.youtube_music._resolve_audio_url", return_value="https://audio"):
         dto = YouTubeMusicAdapter().get_track(VIDEO_ID)
+    assert dto is not None
     assert dto.direct_audio_url == "https://audio"
 
 
@@ -312,9 +328,11 @@ def test_get_user_playlists(adapter, yt):
     yt.get_library_playlists.assert_called_once_with(limit=10)
 
 
-def test_get_user_playlists_swallows_errors(adapter, yt):
+def test_get_user_playlists_raises_adapter_error(adapter, yt):
     yt.get_library_playlists.side_effect = RuntimeError("boom")
-    assert adapter.get_user_playlists() == []
+    with pytest.raises(AdapterError) as exc:
+        adapter.get_user_playlists()
+    assert exc.value.kind is ErrorKind.UNKNOWN
 
 
 def test_get_user_favorites(adapter, yt):
@@ -324,9 +342,11 @@ def test_get_user_favorites(adapter, yt):
     yt.get_liked_songs.assert_called_once_with(limit=5)
 
 
-def test_get_user_favorites_swallows_errors(adapter, yt):
-    yt.get_liked_songs.side_effect = RuntimeError("boom")
-    assert adapter.get_user_favorites() == []
+def test_get_user_favorites_raises_adapter_error(adapter, yt):
+    yt.get_liked_songs.side_effect = RuntimeError("HTTP 401 Unauthorized")
+    with pytest.raises(AdapterError) as exc:
+        adapter.get_user_favorites()
+    assert exc.value.kind is ErrorKind.AUTH_FAILED
 
 
 def test_set_track_like(adapter, yt):
@@ -368,3 +388,43 @@ def test_resolve_audio_url_falls_back_to_info_url():
 def test_resolve_audio_url_no_info():
     with patch("yt_dlp.YoutubeDL", _mock_ydl(None)):
         assert _resolve_audio_url(VIDEO_ID, None) is None
+
+
+def test_search_albums(adapter, yt):
+    yt.search.return_value = [
+        {
+            "browseId": "MPREb_123",
+            "title": "Greatest Hits",
+            "artists": [{"name": "Artist", "id": CHANNEL_ID}],
+            "year": "2022",
+            "thumbnails": make_item()["thumbnails"],
+        }
+    ]
+    res = adapter.search("greatest", types=frozenset({SearchType.ALBUM}), limit=5)
+    assert len(res.albums) == 1
+    alb = res.albums[0]
+    assert alb.service_id == "MPREb_123"
+    assert alb.title == "Greatest Hits"
+    assert alb.artist == "Artist"
+    assert alb.year == 2022
+    assert alb.subtitle == "Artist · 2022"
+    yt.search.assert_called_once_with("greatest", filter="albums", limit=5, ignore_spelling=True)
+
+
+def test_get_album(adapter, yt):
+    yt.get_album.return_value = {
+        "title": "Greatest Hits",
+        "artists": [{"name": "Artist", "id": CHANNEL_ID}],
+        "year": "2022",
+        "trackCount": 1,
+        "thumbnails": make_item()["thumbnails"],
+        "tracks": [{"videoId": VIDEO_ID, "title": "Song 1", "artists": [{"name": "Artist"}]}],
+    }
+    alb = adapter.get_album("MPREb_123")
+    assert alb is not None
+    assert alb.service_id == "MPREb_123"
+    assert alb.tracks is not None
+    assert len(alb.tracks) == 1
+    assert alb.tracks[0].artwork_url == "https://img/big"
+    yt.get_album.assert_called_once_with("MPREb_123")
+

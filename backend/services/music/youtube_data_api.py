@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -15,7 +17,10 @@ _API = "https://www.googleapis.com/youtube/v3"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _WEB_URL = "https://music.youtube.com"
 _PAGE_SIZE = 50
+_MUSIC_CATEGORY_ID = "10"
+_SHORTS_URL = "https://www.youtube.com/shorts"
 _token_cache: dict[str, tuple[str, float]] = {}
+_shorts_cache: dict[str, bool] = {}
 _DURATION_RE = re.compile(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
 
@@ -46,6 +51,24 @@ def _best_thumbnail(thumbs: Any) -> str | None:
 def _artist_from_channel(title: Any) -> tuple[str, ...]:
     name = str(title or "").removesuffix(" - Topic").strip()
     return (name,) if name else ()
+
+
+def _has_shorts_tag(video: dict[str, Any]) -> bool:
+    title = str((video.get("snippet") or {}).get("title") or "")
+    return "#shorts" in title.lower()
+
+
+def _is_music_video(video: dict[str, Any]) -> bool:
+    """Return True for YouTube Music category (id '10') or Topic channel tracks."""
+    if _has_shorts_tag(video):
+        return False
+    snippet = video.get("snippet") or {}
+    channel_title = str(snippet.get("videoOwnerChannelTitle") or snippet.get("channelTitle") or "")
+    is_topic = channel_title.endswith(" - Topic")
+    category_id = snippet.get("categoryId")
+    if category_id is not None:
+        return str(category_id) == _MUSIC_CATEGORY_ID
+    return is_topic
 
 
 def _video_to_track(video: dict[str, Any]) -> TrackDTO | None:
@@ -130,10 +153,8 @@ class YouTubeDataApi:
                 continue
             if resp.status_code != 200:
                 reason = ""
-                try:
+                with contextlib.suppress(ValueError, KeyError, IndexError, TypeError):
                     reason = resp.json()["error"]["errors"][0]["reason"]
-                except Exception:
-                    pass
                 raise YouTubeDataApiError(f"YouTube Data API: HTTP {resp.status_code} {reason}".strip())
             return resp.json()
         raise YouTubeDataApiError("YouTube Data API: доступ не обновился")
@@ -169,9 +190,152 @@ class YouTubeDataApi:
             raise
         return [p for i in items if (p := _playlist_to_dto(i)) is not None]
 
+    def _is_short_video(self, video_id: str, client: httpx.Client | None = None) -> bool:
+        """Detect YouTube Shorts via `HEAD /shorts/<id>` (200 = Short, 303 -> /watch = regular video)."""
+        cached = _shorts_cache.get(video_id)
+        if cached is not None:
+            return cached
+        try:
+            http = client or self._http
+            resp = http.head(
+                f"{_SHORTS_URL}/{video_id}",
+                cookies={"SOCS": "CAI"},
+                follow_redirects=False,
+                timeout=5.0,
+            )
+        except httpx.HTTPError:
+            return False
+        if resp.status_code == 200:
+            is_short = True
+        elif resp.status_code in (301, 302, 303, 307, 308) and "/watch" in (resp.headers.get("location") or ""):
+            is_short = False
+        else:
+            return False
+        if len(_shorts_cache) > 10_000:
+            _shorts_cache.clear()
+        _shorts_cache[video_id] = is_short
+        return is_short
+
+    def _filter_out_shorts(self, videos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        candidates = [v for v in videos if not _has_shorts_tag(v) and isinstance(v.get("id"), str)]
+        if not candidates:
+            return []
+        uncached = [str(v["id"]) for v in candidates if str(v["id"]) not in _shorts_cache]
+        if uncached:
+            with (
+                httpx.Client(cookies={"SOCS": "CAI"}, follow_redirects=False, timeout=5.0) as client,
+                ThreadPoolExecutor(max_workers=min(10, len(uncached))) as pool,
+            ):
+                list(pool.map(lambda vid: self._is_short_video(vid, client), uncached))
+        return [v for v in candidates if not self._is_short_video(str(v["id"]))]
+
     def liked_tracks(self, limit: int | None = 50) -> list[TrackDTO]:
-        items = self._paginate("videos", {"part": "snippet,contentDetails,status", "myRating": "like"}, limit)
-        return [t for v in items if (t := _video_to_track(v)) is not None]
+        try:
+            entries = self._paginate("playlistItems", {"part": "contentDetails", "playlistId": "LM"}, None)
+        except YouTubeDataApiError as e:
+            if "playlistNotFound" in str(e) or "404" in str(e):
+                return []
+            raise
+        video_ids = [vid for e in entries if isinstance(vid := (e.get("contentDetails") or {}).get("videoId"), str)]
+        videos = self._filter_out_shorts(self._videos(video_ids))
+        tracks = [t for v in videos if (t := _video_to_track(v)) is not None]
+        return tracks if limit is None else tracks[:limit]
+
+    def sync_liked_tracks(
+        self,
+        known_latest_added_at: str | None = None,
+        known_total: int | None = None,
+        max_items: int = 5000,
+    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
+        """Incrementally sync YouTube Music 'Liked Music' (`LM`) playlist, excluding Shorts.
+
+        Stores the top liked `video_id` in `latest_added_at` so subsequent checks only need
+        1 API call when the top liked video and `totalResults` are unchanged.
+        """
+        try:
+            first_page = self._get(
+                "playlistItems",
+                {"part": "contentDetails", "playlistId": "LM", "maxResults": _PAGE_SIZE},
+            )
+        except YouTubeDataApiError as e:
+            if "playlistNotFound" in str(e) or "404" in str(e):
+                return ([], None, 0, True)
+            raise
+
+        first_items = first_page.get("items") or []
+        page_info = first_page.get("pageInfo") or {}
+        remote_total = page_info.get("totalResults") if isinstance(page_info.get("totalResults"), int) else None
+        first_vid = (
+            str((first_items[0].get("contentDetails") or {}).get("videoId"))
+            if first_items
+            and isinstance(first_items[0], dict)
+            and isinstance((first_items[0].get("contentDetails") or {}).get("videoId"), str)
+            else None
+        )
+
+        # Fast-path: top liked track and total count unchanged
+        if (
+            known_latest_added_at
+            and first_vid == known_latest_added_at
+            and remote_total is not None
+            and remote_total == known_total
+        ):
+            return ([], known_latest_added_at, remote_total, False)
+
+        is_incremental = bool(
+            known_latest_added_at
+            and (known_total is None or remote_total is None or remote_total >= known_total)
+        )
+
+        new_video_ids: list[str] = []
+        page: dict[str, Any] = first_page
+        pages_scanned = 0
+        while True:
+            pages_scanned += 1
+            page_items = page.get("items") or []
+            reached_known = False
+            for entry in page_items:
+                if not isinstance(entry, dict):
+                    continue
+                vid = (entry.get("contentDetails") or {}).get("videoId")
+                if not isinstance(vid, str):
+                    continue
+                if is_incremental and known_latest_added_at and vid == known_latest_added_at:
+                    reached_known = True
+                    break
+                new_video_ids.append(vid)
+                if len(new_video_ids) >= max_items:
+                    break
+
+            page_token = page.get("nextPageToken")
+            if reached_known or not page_token or len(new_video_ids) >= max_items:
+                break
+            page = self._get(
+                "playlistItems",
+                {
+                    "part": "contentDetails",
+                    "playlistId": "LM",
+                    "maxResults": _PAGE_SIZE,
+                    "pageToken": page_token,
+                },
+            )
+
+        videos = self._filter_out_shorts(self._videos(new_video_ids))
+        collected: list[tuple[TrackDTO, str | None]] = [
+            (track, None)
+            for video in videos
+            if (track := _video_to_track(video)) is not None
+        ]
+
+        log.info(
+            "YouTube LM sync (incremental=%s): scanned %d items across %d pages, kept %d tracks (remote_total=%s)",
+            is_incremental,
+            len(new_video_ids),
+            pages_scanned,
+            len(collected),
+            remote_total,
+        )
+        return (collected[:max_items], first_vid, remote_total, not is_incremental)
 
     def playlist(self, playlist_id: str, limit: int | None = 200) -> PlaylistDTO | None:
         meta = self._get("playlists", {"part": "snippet,contentDetails", "id": playlist_id, "maxResults": 1})
@@ -180,5 +344,9 @@ class YouTubeDataApi:
             return None
         entries = self._paginate("playlistItems", {"part": "contentDetails", "playlistId": playlist_id}, limit)
         video_ids = [vid for e in entries if isinstance(vid := (e.get("contentDetails") or {}).get("videoId"), str)]
-        tracks = tuple(t for v in self._videos(video_ids) if (t := _video_to_track(v)) is not None)
+        videos = self._videos(video_ids)
+        if playlist_id != "LM":
+            videos = [v for v in videos if _is_music_video(v)]
+        videos = self._filter_out_shorts(videos)
+        tracks = tuple(t for v in videos if (t := _video_to_track(v)) is not None)
         return _playlist_to_dto(meta_items[0], tracks=tracks)
