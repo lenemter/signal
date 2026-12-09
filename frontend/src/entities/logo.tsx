@@ -1,4 +1,4 @@
-import logo from "../shared/images/logo.svg";
+import LogoMark from "../shared/images/logo.svg?react";
 import logoDark from "../shared/images/logo-dark.svg";
 
 type LogoProps = {
@@ -8,10 +8,10 @@ type LogoProps = {
 function Logo({ dark = false }: LogoProps) {
     return (
         <a className={dark ? "logo dark" : "logo"} href="#">
-            <img src={dark ? logoDark : logo} alt={"logo"} />
+            {dark ? <img src={logoDark} alt="logo"/> : <LogoMark className="logo-mark" role="img" aria-label="logo"/>}
             <div>
                 <h1>СИГНАЛ</h1>
-                <p>вся музыка · один эфир</p>
+                <p>вся музыка в одном эфире</p>
             </div>
         </a>
     )

@@ -5,7 +5,10 @@ import { getPlayerProgress, setPlayerProgress } from "./progressStore.ts";
 import { startTrimFadeLoop } from "./trimFade.ts";
 import { getTrim } from "./trims.ts";
 import type { Trim } from "./trims.ts";
-import type { EngineEvents, PlayerEngine } from "./types.ts";
+import type { EngineEvents, PlaybackSource, PlayerEngine } from "./types.ts";
+import { findAlternatives } from "./alternatives.ts";
+import { showToast } from "../toast.ts";
+import { getServiceName } from "../music/services.ts";
 
 export type RepeatMode = "off" | "one"
 
@@ -16,6 +19,8 @@ export type PlaybackEvent = {
 }
 
 const UPCOMING_COUNT = 3;
+const AUTO_SKIP_DELAY = 6000;
+const EARLY_END_SECONDS = 3;
 
 function shuffleTracks(tracks: Track[]) {
     const result = [...tracks];
@@ -64,6 +69,9 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     const [repeat, setRepeat] = useState<RepeatMode>("off");
     const [error, setError] = useState("");
     const [externalUrl, setExternalUrl] = useState<string | undefined>(undefined);
+    const [autoSkipAt, setAutoSkipAt] = useState<number | null>(null);
+    const autoSkipRef = useRef<() => void>(() => {});
+    const heldSkipRef = useRef<number | null>(null);
 
     const engineRef = useRef<PlayerEngine | null>(null);
     const loadIdRef = useRef(0);
@@ -117,6 +125,8 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         setIsPlaying(false);
         setError("");
         setExternalUrl(undefined);
+        setAutoSkipAt(null);
+        heldSkipRef.current = null;
         setIsLoading(true);
         onPlaybackEventRef.current?.({ type: "start", track, listenedSeconds: 0 });
 
@@ -137,97 +147,166 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
             }),
         });
 
-        const events: EngineEvents = {
-            onTime: (time, total) => {
-                if (isActual()) {
-                    const pending = pendingSeekRef.current;
-                    if (pending && Date.now() < pending.until && Math.abs(time - pending.target) > 1) {
-                        return;
-                    }
-                    pendingSeekRef.current = null;
-                    lastTimeRef.current = { time, stamp: performance.now(), total: total > 0 ? total : lastTimeRef.current.total };
-                    setPlayerProgress(time, total > 0 ? total : undefined);
-                    const trim = effectiveTrim(track);
-                    if (!trim || trimHoldRef.current) {
-                        trimEndFired = false;
-                    } else if (time >= trim.end) {
-                        if (!trimEndFired) {
-                            trimEndFired = true;
-                            if (trimPreviewRef.current !== undefined) {
-                                seekEngine(trim.start);
-                            } else {
-                                engineRef.current?.pause();
-                                seekEngine(trim.start);
-                                endedRef.current();
-                            }
-                        }
-                    } else if (time < trim.start - 0.5) {
-                        seekEngine(trim.start);
-                    } else {
-                        trimEndFired = false;
-                    }
-                }
-            },
-            onPlayingChange: (playing) => {
-                if (isActual()) {
-                    isEnginePlaying = playing;
-                    lastTimeRef.current = { ...lastTimeRef.current, stamp: performance.now() };
-                    setIsPlaying(playing);
-                    setIsLoading(false);
-                }
-            },
-            onEnded: () => {
-                if (isActual()) {
-                    endedRef.current();
-                }
-            },
-            onError: (message) => {
-                if (isActual()) {
-                    setError(message);
-                    setExternalUrl(track.externalUrl);
-                    setIsPlaying(false);
-                    setIsLoading(false);
-                }
-            },
+        let attempt = 0;
+        let firstError: { message: string, externalUrl?: string } | null = null;
+        let alternatives: Track[] | null = null;
+
+        const giveUp = () => {
+            const searched = alternatives !== null && track.service !== "local" && track.service !== undefined;
+            setError((firstError?.message ?? "Не удалось включить трек").replace(/[.!\s]+$/, "") + (searched ? ". Замену на других платформах найти не удалось" : ""));
+            setExternalUrl(firstError?.externalUrl ?? track.externalUrl);
+            setIsPlaying(false);
+            setIsLoading(false);
+            setAutoSkipAt(Date.now() + AUTO_SKIP_DELAY);
         };
 
-        try {
-            const source = await resolveSource(track);
-            if (!isActual()) {
-                return;
+        const tryAlternative = async (message: string, externalUrl?: string) => {
+            firstError ??= { message, externalUrl: externalUrl ?? track.externalUrl };
+            engineRef.current?.destroy();
+            engineRef.current = null;
+            setIsLoading(true);
+            if (alternatives === null) {
+                try {
+                    alternatives = await findAlternatives(track);
+                } catch {
+                    alternatives = [];
+                }
+                if (!isActual()) {
+                    return;
+                }
             }
+            const alternative = alternatives.shift();
+            if (alternative) {
+                await attemptPlay(alternative);
+            } else {
+                giveUp();
+            }
+        };
 
-            if (source.kind === "unsupported") {
-                setError(source.message);
-                setExternalUrl(source.externalUrl);
-                setIsLoading(false);
-                return;
-            }
+        const attemptPlay = async (sourceTrack: Track, presetSource?: PlaybackSource) => {
+            attempt += 1;
+            let fallbackSource: PlaybackSource | undefined;
+            const attemptId = attempt;
+            const isLive = () => isActual() && attempt === attemptId;
+            const isAlternative = sourceTrack !== track;
+            let hasStarted = false;
 
-            const engine = createEngine(source.kind, events);
-            engineRef.current = engine;
-            engine.setVolume(volumeRef.current);
-            await engine.load(source.src);
-            if (!isActual()) {
-                return;
-            }
+            const events: EngineEvents = {
+                onTime: (time, total) => {
+                    if (isLive()) {
+                        const pending = pendingSeekRef.current;
+                        if (pending && Date.now() < pending.until && Math.abs(time - pending.target) > 1) {
+                            return;
+                        }
+                        pendingSeekRef.current = null;
+                        lastTimeRef.current = { time, stamp: performance.now(), total: total > 0 ? total : lastTimeRef.current.total };
+                        setPlayerProgress(time, total > 0 ? total : undefined);
+                        const trim = effectiveTrim(track);
+                        if (!trim || trimHoldRef.current) {
+                            trimEndFired = false;
+                        } else if (time >= trim.end) {
+                            if (!trimEndFired) {
+                                trimEndFired = true;
+                                if (trimPreviewRef.current !== undefined) {
+                                    seekEngine(trim.start);
+                                } else {
+                                    engineRef.current?.pause();
+                                    seekEngine(trim.start);
+                                    endedRef.current();
+                                }
+                            }
+                        } else if (time < trim.start - 0.5) {
+                            seekEngine(trim.start);
+                        } else {
+                            trimEndFired = false;
+                        }
+                    }
+                },
+                onPlayingChange: (playing) => {
+                    if (isLive()) {
+                        isEnginePlaying = playing;
+                        lastTimeRef.current = { ...lastTimeRef.current, stamp: performance.now() };
+                        setIsPlaying(playing);
+                        setIsLoading(false);
+                        if (playing && !hasStarted) {
+                            hasStarted = true;
+                            if (isAlternative) {
+                                const from = getServiceName(sourceTrack.service ?? "");
+                                showToast(sourceTrack.service === track.service
+                                    ? `«${track.title}» недоступен по старой ссылке — играет другая загрузка из ${from}`
+                                    : `«${track.title}» не открылся в ${getServiceName(track.service ?? "")} — играет из ${from}`);
+                            }
+                        }
+                    }
+                },
+                onEnded: () => {
+                    if (!isLive()) {
+                        return;
+                    }
+                    const startAt = isAlternative ? 0 : effectiveTrim(track)?.start ?? 0;
+                    const played = lastTimeRef.current.time - startAt;
+                    const isLong = sourceTrack.duration === 0 || sourceTrack.duration > EARLY_END_SECONDS * 3;
+                    if (isLong && (!hasStarted || played < EARLY_END_SECONDS)) {
+                        events.onError(`${getServiceName(sourceTrack.service ?? "")} остановил трек сразу после запуска — похоже, он недоступен`);
+                        return;
+                    }
+                    endedRef.current();
+                },
+                onError: (message) => {
+                    if (!isLive()) {
+                        return;
+                    }
+                    if (hasStarted) {
+                        firstError = { message, externalUrl: sourceTrack.externalUrl };
+                        giveUp();
+                    } else if (fallbackSource) {
+                        firstError ??= { message, externalUrl: sourceTrack.externalUrl };
+                        engineRef.current?.destroy();
+                        engineRef.current = null;
+                        void attemptPlay(sourceTrack, fallbackSource);
+                    } else {
+                        void tryAlternative(message, sourceTrack.externalUrl);
+                    }
+                },
+            };
 
-            setIsLoading(false);
-            const trim = effectiveTrim(track);
-            if (trim && trim.start > 0) {
-                pendingSeekRef.current = { target: trim.start, until: Date.now() + 1500 };
-                lastTimeRef.current = { ...lastTimeRef.current, time: trim.start, stamp: performance.now() };
-                engine.seek(trim.start);
-                setPlayerProgress(trim.start);
-                engine.setVolume(0);
+            try {
+                const source = presetSource ?? await resolveSource(sourceTrack);
+                if (!isLive()) {
+                    return;
+                }
+
+                if (source.kind === "unsupported") {
+                    await tryAlternative(source.message, source.externalUrl);
+                    return;
+                }
+
+                fallbackSource = source.fallback;
+                const engine = createEngine(source.kind, events);
+                engineRef.current = engine;
+                engine.setVolume(volumeRef.current);
+                await engine.load(source.src);
+                if (!isLive()) {
+                    return;
+                }
+
+                const trim = isAlternative ? null : effectiveTrim(track);
+                if (trim && trim.start > 0) {
+                    pendingSeekRef.current = { target: trim.start, until: Date.now() + 1500 };
+                    lastTimeRef.current = { ...lastTimeRef.current, time: trim.start, stamp: performance.now() };
+                    engine.seek(trim.start);
+                    setPlayerProgress(trim.start);
+                    engine.setVolume(0);
+                }
+                engine.play();
+            } catch (err) {
+                if (isLive()) {
+                    await tryAlternative(err instanceof Error ? err.message : "Не удалось включить трек");
+                }
             }
-            engine.play();
-        } catch (err) {
-            if (isActual()) {
-                setError(err instanceof Error ? err.message : "Не удалось включить трек");
-                setIsLoading(false);
-            }
-        }
+        };
+
+        await attemptPlay(track);
     }
 
     function getNextIndex() {
@@ -241,14 +320,19 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function playTrack(track: Track, list: Track[], extend?: (count: number) => Track[]) {
-        if (!extend && currentTrack && track.id === currentTrack.id && engineRef.current) {
+        const isSameSource = currentTrack && track.service === currentTrack.service && track.serviceId === currentTrack.serviceId;
+        if (!extend && currentTrack && track.id === currentTrack.id && isSameSource && engineRef.current) {
             togglePlay();
             return;
         }
 
         extendRef.current = extend ?? null;
+        const foundIndex = list.findIndex((item) => item.id === track.id);
+        if (foundIndex !== -1 && list[foundIndex] !== track) {
+            list = list.map((item, i) => (i === foundIndex ? track : item));
+        }
         originalOrderRef.current = list;
-        const trackIndex = list.findIndex((item) => item.id === track.id);
+        const trackIndex = foundIndex;
         if (trackIndex === -1) {
             startTrack([track], 0);
         } else if (isShuffle && !extend) {
@@ -258,7 +342,25 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         }
     }
 
+    function cancelAutoSkip() {
+        heldSkipRef.current = null;
+        setAutoSkipAt(null);
+    }
+
+    function holdAutoSkip(isHeld: boolean) {
+        if (isHeld) {
+            if (autoSkipAt !== null) {
+                heldSkipRef.current = Math.max(1000, autoSkipAt - Date.now());
+                setAutoSkipAt(null);
+            }
+        } else if (heldSkipRef.current !== null) {
+            setAutoSkipAt(Date.now() + heldSkipRef.current);
+            heldSkipRef.current = null;
+        }
+    }
+
     function togglePlay() {
+        cancelAutoSkip();
         const engine = engineRef.current;
         if (engine === null) {
             if (!isLoading && currentTrack) {
@@ -274,6 +376,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function seek(seconds: number) {
+        cancelAutoSkip();
         const trim = effectiveTrim(currentTrack);
         const target = trim ? Math.min(Math.max(seconds, trim.start), Math.max(trim.start, trim.end - 0.5)) : seconds;
         seekEngine(target);
@@ -397,6 +500,7 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }
 
     function stop() {
+        setAutoSkipAt(null);
         loadIdRef.current += 1;
         engineRef.current?.destroy();
         engineRef.current = null;
@@ -419,6 +523,12 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
 
     useEffect(() => {
         endedRef.current = handleEnded;
+        autoSkipRef.current = () => {
+            const target = getNextIndex();
+            if (target !== null) {
+                startTrack(queue, target);
+            }
+        };
 
         if ("mediaSession" in navigator) {
             navigator.mediaSession.setActionHandler("play", togglePlay);
@@ -456,6 +566,17 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
     }, [isPlaying, nextTrack]);
 
     useEffect(() => {
+        if (autoSkipAt === null) {
+            return;
+        }
+        const timer = setTimeout(() => {
+            setAutoSkipAt(null);
+            autoSkipRef.current();
+        }, Math.max(0, autoSkipAt - Date.now()));
+        return () => clearTimeout(timer);
+    }, [autoSkipAt]);
+
+    useEffect(() => {
         return () => {
             clearInterval(fadeTimerRef.current);
             engineRef.current?.destroy();
@@ -471,6 +592,9 @@ export function usePlayer(initialQueue: Track[], initialIndex = 0) {
         repeat,
         error,
         externalUrl,
+        autoSkipAt: nextIndex !== null ? autoSkipAt : null,
+        cancelAutoSkip,
+        holdAutoSkip,
         hasNext: getNextIndex() !== null,
         queue,
         index,

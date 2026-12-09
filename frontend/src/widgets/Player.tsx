@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Grain from "../entities/Grain.tsx";
 import Cover from "../entities/Cover.tsx";
+import { Skeleton } from "../entities/Skeleton.tsx";
 import MarqueeText from "../entities/MarqueeText.tsx";
 import { fallbackCover } from "../shared/coverTemplates.ts";
 import { formatTime } from "../shared/format.ts";
 import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
+import PlayerFlow from "../entities/PlayerFlow.tsx";
 import { openAddToPlaylist } from "../shared/playlists.ts";
 import { showToast } from "../shared/toast.ts";
 import { getTrim, MIN_TRIM_LENGTH, saveTrim, subscribeTrims } from "../shared/player/trims.ts";
@@ -41,6 +43,8 @@ type PlayerProps = {
     isClosing?: boolean
     onExpand?: () => void
     onCollapse?: () => void
+    isPlaceholder?: boolean
+    onPlayPlaceholder?: () => void
 }
 
 function rangeStyle(value: number, max: number): CSSProperties {
@@ -48,8 +52,56 @@ function rangeStyle(value: number, max: number): CSSProperties {
     return { "--fill": percent + "%" } as CSSProperties;
 }
 
-function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile = false, isExpanded = false, isOpening = false, isClosing = false, onExpand, onCollapse }: PlayerProps) {
-    const { onStartTrackRadio } = useAppContext();
+function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile = false, isExpanded = false, isOpening = false, isClosing = false, onExpand, onCollapse, isPlaceholder = false, onPlayPlaceholder }: PlayerProps) {
+    const { onStartTrackRadio, onOpenArtist } = useAppContext();
+    const playerError = player.error;
+    const playerExternalUrl = player.externalUrl;
+    const trackTitle = track.title;
+    const autoSkipAt = player.autoSkipAt;
+    const cancelAutoSkipRef = useRef(player.cancelAutoSkip);
+    cancelAutoSkipRef.current = player.cancelAutoSkip;
+    const holdAutoSkipRef = useRef(player.holdAutoSkip);
+    holdAutoSkipRef.current = player.holdAutoSkip;
+    const shownErrorRef = useRef("");
+    useEffect(() => {
+        if (!playerError) {
+            shownErrorRef.current = "";
+            return;
+        }
+        const key = `${track.id}|${playerError}`;
+        if (shownErrorRef.current === key) {
+            return;
+        }
+        shownErrorRef.current = key;
+        const reason = playerError.replace(/[.!\s]+$/, "");
+        const base = trackTitle ? `«${trackTitle}» не играет. ${reason}.` : `${reason}.`;
+        const link = playerExternalUrl ? { href: playerExternalUrl, label: "Открыть в сервисе" } : undefined;
+        if (autoSkipAt === null) {
+            showToast(base, link);
+            return;
+        }
+        showToast(base, link, {
+            action: { label: "Остаться", onClick: () => cancelAutoSkipRef.current() },
+            countdown: {
+                seconds: Math.max(1, Math.round((autoSkipAt - Date.now()) / 1000)),
+                format: (seconds) => `Включу следующий через ${seconds} с`,
+                pausedText: "Отсчёт на паузе",
+                onHold: (isHeld) => holdAutoSkipRef.current(isHeld),
+            },
+        });
+    }, [playerError, playerExternalUrl, trackTitle, track.id, autoSkipAt]);
+    const openArtist = () => {
+        const name = track.artists?.[0] ?? track.artist;
+        if (!name) {
+            return;
+        }
+        const hasServiceArtist = track.service !== undefined && track.service !== "vk" && track.service !== "local";
+        onOpenArtist({
+            service: hasServiceArtist ? track.service : undefined,
+            serviceId: hasServiceArtist ? track.artistIds?.[0] : undefined,
+            name,
+        });
+    };
     const isLiked = useIsTrackLiked(track);
     const [dragTime, setDragTime] = useState<number | null>(null);
     const volumeBeforeMute = useRef(0.7);
@@ -257,18 +309,19 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
 
     const repeatTitle = player.repeat === "one" ? "Повтор трека включён" : "Повторять трек";
 
-    const likeButton = (
+    const likeButton = isPlaceholder ? null : (
         <button className="icon-button like-toggle" title={isLiked ? "Убрать из избранного" : "В избранное"} aria-pressed={isLiked} onClick={toggleLike}>
-            {isLiked ? <HeartFilledIcon width={35} height={35}/> : <HeartIcon width={35} height={35}/>}
+            {isLiked ? <HeartFilledIcon width={26} height={26}/> : <HeartIcon width={26} height={26}/>}
         </button>
     );
 
     const playButton = (
         <button
             className={player.isLoading ? "icon-button big play-button loading" : "icon-button big play-button"}
-            title={player.isPlaying ? "Пауза" : "Играть"}
-            aria-label={player.isPlaying ? "Пауза" : "Играть"}
-            onClick={player.togglePlay}
+            title={isPlaceholder ? "Слушать волну" : player.isPlaying ? "Пауза" : "Играть"}
+            aria-label={isPlaceholder ? "Слушать волну" : player.isPlaying ? "Пауза" : "Играть"}
+            disabled={isPlaceholder && !onPlayPlaceholder}
+            onClick={isPlaceholder ? onPlayPlaceholder : player.togglePlay}
         >
             {player.isPlaying ? <PauseIcon width={22} height={22}/> : <PlayIcon width={22} height={22}/>}
         </button>
@@ -285,22 +338,23 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                 title={player.isShuffle ? "Перемешивание включено" : "Перемешать"}
                 aria-hidden={player.isEndless}
                 tabIndex={player.isEndless ? -1 : undefined}
-                disabled={player.isEndless}
+                disabled={player.isEndless || isPlaceholder}
                 onClick={player.toggleShuffle}
             >
                 <ShuffleIcon/>
             </button>
-            <button className="icon-button" title="Предыдущий трек" aria-label="Предыдущий трек" onClick={player.prev}>
+            <button className="icon-button" title="Предыдущий трек" aria-label="Предыдущий трек" disabled={isPlaceholder} onClick={player.prev}>
                 <PrevIcon width={22} height={22}/>
             </button>
             {playButton}
-            <button className="icon-button" title="Следующий трек" aria-label="Следующий трек" onClick={player.next} disabled={!player.hasNext}>
+            <button className="icon-button" title="Следующий трек" aria-label="Следующий трек" onClick={player.next} disabled={!player.hasNext || isPlaceholder}>
                 <NextIcon width={22} height={22}/>
             </button>
             <button
                 className={player.repeat !== "off" ? "icon-button mode active" : "icon-button mode"}
                 title={repeatTitle}
                 aria-pressed={player.repeat === "one"}
+                disabled={isPlaceholder}
                 onClick={player.cycleRepeat}
             >
                 <RepeatIcon/>
@@ -313,7 +367,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
             <span className="progress-rail"/>
             <span className="progress-fill" style={{ left: fillLeft + "%", width: fillWidth + "%" }}/>
             <span
-                className={duration === 0 ? "progress-thumb disabled" : "progress-thumb"}
+                className={duration === 0 || isPlaceholder ? "progress-thumb disabled" : "progress-thumb"}
                 style={{ "--pos": thumbRatio } as CSSProperties}
             />
             {trimDraft ? (
@@ -363,7 +417,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                     max={pieceLength || 0}
                     step={0.1}
                     value={pieceTime}
-                    disabled={duration === 0}
+                    disabled={duration === 0 || isPlaceholder}
                     title="Перемотка"
                     aria-label="Перемотка"
                     onPointerDown={startDrag}
@@ -377,7 +431,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
         <div className="progress-row">
             <span className="progress-time">{formatTime(Math.floor(isEditingTrim && trimDraft ? trimDraft.start : pieceTime))}</span>
             {progressTrack}
-            <span className="progress-time">{formatTime(Math.floor(isEditingTrim && trimDraft ? trimDraft.end : pieceLength))}</span>
+            <span className="progress-time">{formatTime(Math.floor(isEditingTrim && trimDraft ? trimDraft.end : isPlaceholder ? 0 : pieceLength))}</span>
             {trimDraft && (
                 <div className={isTrimClosing ? "trim-actions closing" : "trim-actions"}>
                     <button className="trim-button" title="Отменить" aria-label="Отменить обрезку" disabled={isSavingTrim || isTrimClosing} onClick={closeTrim}>
@@ -393,29 +447,31 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
         </div>
     );
 
-    const errorLine = player.error && (
-        <span className="player-error">
-            {player.error}
-            {player.externalUrl && (
-                <a href={player.externalUrl} target="_blank" rel="noreferrer">ОТКРЫТЬ</a>
-            )}
-        </span>
-    );
-
     const trimToggleClass = trimDraft || savedTrim ? "trim-toggle active" : "trim-toggle";
     const toggleTrim = () => (trimDraft && !isTrimClosing ? closeTrim() : openTrim());
 
     const miniRatio = pieceLength > 0 ? pieceTime / pieceLength : 0;
     const miniPlayer = (
         <footer className="mini-player" inert={isExpanded}>
+            <PlayerFlow isPlaying={player.isPlaying}/>
             <Grain/>
-            <button className="mini-player-open" aria-label={"Открыть плеер: " + track.title} onClick={onExpand}>
-                <Cover src={track.cover} size="row" fallback={fallbackCover(track.id)} onAccent/>
-                <span className="mini-player-info">
-                    <MarqueeText className="mini-player-title" text={track.title}/>
-                    <span className="mini-player-artist"><span className="mini-player-artist-name">{track.artist}</span><span className="player-badge" title={"Играет из " + sourceName}>{track.source}</span></span>
+            {isPlaceholder ? (
+                <span className="mini-player-open player-placeholder" aria-label="Трек не выбран">
+                    <Skeleton className="cover row on-accent"/>
+                    <span className="mini-player-info player-placeholder-lines">
+                        <Skeleton className="on-accent" width={140} height={13} radius={6}/>
+                        <Skeleton className="on-accent" width={90} height={10} radius={5}/>
+                    </span>
                 </span>
-            </button>
+            ) : (
+                <button className="mini-player-open" title="Открыть плеер" onClick={onExpand}>
+                    <Cover src={track.cover} size="row" fallback={fallbackCover(track.id)} onAccent/>
+                    <span className="mini-player-info">
+                        <MarqueeText className="mini-player-title" text={track.title}/>
+                        <span className="mini-player-artist"><span className="mini-player-artist-name">{track.artist}</span><span className="player-badge" title={"Играет из " + sourceName}>{track.source}</span></span>
+                    </span>
+                </button>
+            )}
             {likeButton}
             {playButton}
             <span className={player.isLoading ? "mini-player-progress is-loading" : "mini-player-progress"} aria-hidden="true">
@@ -454,12 +510,21 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                     <div className="player-sheet-text">
                         <h2><MarqueeText text={track.title}/></h2>
                         <span>
-                            <span className="player-sheet-artist">{track.artist}</span>
+                            <button
+                                type="button"
+                                className="player-artist-link player-sheet-artist"
+                                title={"Открыть «" + track.artist + "»"}
+                                onClick={() => {
+                                    openArtist();
+                                    onCollapse?.();
+                                }}
+                            >
+                                {track.artist}
+                            </button>
                             <span className="player-badge" title={"Играет из " + sourceName}>{track.source}</span>
                             {track.edited && <span className="player-badge">С ПРАВКАМИ</span>}
                             {savedTrim && <EditorIcon width={14} height={14} aria-label="Трек обрезан"/>}
                         </span>
-                        {errorLine}
                     </div>
                     {likeButton}
                 </div>
@@ -497,16 +562,28 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
 
     return (
         <footer className={trimDraft ? "player trimming" : "player"}>
+            <PlayerFlow isPlaying={player.isPlaying}/>
             <Grain/>
 
+            {isPlaceholder ? (
+                <div className="player-track player-placeholder" aria-label="Трек не выбран">
+                    <Skeleton className="cover now-playing on-accent"/>
+                    <div className="player-info player-placeholder-lines">
+                        <Skeleton className="on-accent" width={180} height={15} radius={6}/>
+                        <Skeleton className="on-accent" width={110} height={11} radius={5}/>
+                    </div>
+                </div>
+            ) : (
             <div className="player-track">
                 <a href={track.externalUrl ?? "#"} target={track.externalUrl ? "_blank" : undefined} rel="noreferrer" title={"Открыть «" + track.title + "»"}>
                     <Cover src={track.cover} size="now-playing" fallback={fallbackCover(track.id)} onAccent/>
                 </a>
                 <div className="player-info">
                     <MarqueeText className="player-title" text={track.title}/>
-                    <span className="player-artist">{track.artist}</span>
-                    {player.error ? errorLine : (
+                    <span className="player-meta">
+                        <button type="button" className="player-artist-link player-artist" title={"Открыть «" + track.artist + "»"} onClick={openArtist}>
+                            {track.artist}
+                        </button>
                         <span className="player-source">
                             <span className="player-badge" title={"Играет из " + sourceName}>{track.source}</span>
                             {track.edited && <span className="player-badge">С ПРАВКАМИ</span>}
@@ -520,13 +597,10 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                                 </span>
                             )}
                         </span>
-                    )}
+                    </span>
                 </div>
-                {likeButton}
-                <button className="icon-button" title="Добавить в плейлист" onClick={() => openAddToPlaylist(track)}>
-                    <PlusIcon width={24} height={24}/>
-                </button>
             </div>
+            )}
 
             <div className="player-center">
                 {controls}
@@ -536,7 +610,13 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
             </div>
 
             <div className="player-right">
-                {track.service && track.serviceId && (
+                {likeButton}
+                {!isPlaceholder && (
+                    <button className="icon-button" title="Добавить в плейлист" onClick={() => openAddToPlaylist(track)}>
+                        <PlusIcon width={24} height={24}/>
+                    </button>
+                )}
+                {!isPlaceholder && track.service && track.serviceId && (
                     <button
                         className="icon-button"
                         title="Радио по треку"
@@ -546,6 +626,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                         <RadioIcon/>
                     </button>
                 )}
+                <span className="player-divider" aria-hidden="true"/>
                 <button
                     className={"icon-button " + trimToggleClass}
                     title={!canTrim ? "Демо-трек нельзя обрезать" : trimDraft ? "Отменить редактирование" : "Обрезать трек"}
@@ -559,6 +640,7 @@ function Player({ track, player, services, isQueueOpen, onToggleQueue, isMobile 
                     className={isQueueOpen ? "icon-button queue-toggle active" : "icon-button queue-toggle"}
                     title="Очередь"
                     aria-expanded={isQueueOpen}
+                    disabled={isPlaceholder}
                     onClick={onToggleQueue}
                 >
                     <QueueIcon/>

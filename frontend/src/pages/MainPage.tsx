@@ -1,14 +1,15 @@
+import { Suspense } from "react";
 import Header from "../widgets/Header.tsx";
 import WaveOfDay from "../widgets/WaveOfDay.tsx";
 import ContinueListening from "../widgets/ContinueListening.tsx";
 import RecentTracks from "../widgets/RecentTracks.tsx";
 import OwnMusic from "../widgets/OwnMusic.tsx";
-import SearchResults from "../widgets/SearchResults.tsx";
 import type { Track } from "../shared/types.ts";
 import type { DailyWave, LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import { trackFromFile } from "../shared/music/convert.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
+import { SearchResults } from "../shared/lazyViews.ts";
 
 type MainPageProps = {
     wave: DailyWave
@@ -49,6 +50,7 @@ function MainPage({ wave, recentTracks, continuePlaylists, isLoadingContinue = f
         return (
             <main className="main">
                 <Header user={user} services={services} searchQuery={searchQuery} onLogout={onLogout} onSearch={onSearch} onServicesChange={onServicesChange}/>
+                <Suspense fallback={null}>
                 <SearchResults
                     key={searchQuery + "|" + enabledKey}
                     query={searchQuery}
@@ -64,6 +66,7 @@ function MainPage({ wave, recentTracks, continuePlaylists, isLoadingContinue = f
                     onClose={() => onSearch("")}
                     onOpenSources={onOpenSources}
                 />
+                </Suspense>
             </main>
         )
     }

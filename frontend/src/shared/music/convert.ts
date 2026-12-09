@@ -26,6 +26,7 @@ export function trackFromRead(item: TrackRead): Track {
         cover: cover || fallbackCover(item.service_id),
         duration: item.duration,
         sources: item.sources.length > 0 ? item.sources : [item.source],
+        sourceKeys: item.source_keys && item.source_keys.length > 0 ? item.source_keys : undefined,
         source: item.source,
         edited: item.edited,
         liked: (item.liked && !isLikeHidden(item.service, item.service_id)) || isTrackLiked(item.service, item.service_id),

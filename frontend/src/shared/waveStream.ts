@@ -1,5 +1,19 @@
 import type { Track } from "./types.ts";
-import { getTrackKey } from "./favorites.ts";
+import { getTrackIdentity, getTrackKey as getSourceKey } from "./track.ts";
+
+const getTrackKey = getTrackIdentity;
+
+function uniqueTracks(tracks: Track[]) {
+    const seen = new Set<string>();
+    return tracks.filter((track) => {
+        const key = getTrackKey(track);
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
+}
 
 export function seededShuffle<T>(items: T[], seedText: string) {
     let seed = 0;
@@ -28,16 +42,15 @@ export function createWaveStream(
     recentTracks: Track[] = [],
     options?: WaveStreamOptions,
 ) {
-    let pool = [...initialTracks];
+    let pool = uniqueTracks(initialTracks);
     let round = 0;
     let order = [...pool];
     let cursor = 0;
     const avoidCount = Math.min(3, Math.max(0, pool.length - 1));
     const recentKeys: string[] = avoidCount > 0 ? recentTracks.map(getTrackKey).slice(-avoidCount) : [];
     const seenKeys = new Set<string>(recentTracks.map(getTrackKey));
-    if (recentKeys.length > 0) {
-        nextRound();
-    }
+    const seenSourceKeys = new Set<string>(recentTracks.map(getSourceKey));
+    nextRound();
 
     function nextRound() {
         round += 1;
@@ -76,15 +89,20 @@ export function createWaveStream(
             const track = order[cursor];
             cursor += 1;
             const key = getTrackKey(track);
+            const previous = result.length > 0 ? result[result.length - 1] : undefined;
+            if (pool.length > 1 && (previous ? getTrackKey(previous) === key : recentKeys[recentKeys.length - 1] === key)) {
+                continue;
+            }
             result.push(track);
             seenKeys.add(key);
+            seenSourceKeys.add(getSourceKey(track));
             recentKeys.push(key);
             while (recentKeys.length > avoidCount) {
                 recentKeys.shift();
             }
         }
         if (order.length - cursor <= 5) {
-            options?.onLowBuffer?.([...seenKeys]);
+            options?.onLowBuffer?.([...seenSourceKeys]);
         }
         return result;
     }

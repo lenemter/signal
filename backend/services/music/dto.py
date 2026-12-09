@@ -76,6 +76,7 @@ class TrackDTO(BaseModel):
     artwork_url: str | None = None
 
     sources: tuple[str, ...] = ()
+    source_keys: tuple[str, ...] = ()
     edited: bool = False
     liked: bool = False
 
@@ -121,6 +122,7 @@ class TrackDTO(BaseModel):
             "duration": self.duration_seconds,
             "duration_ms": self.duration_ms,
             "sources": all_sources,
+            "source_keys": list(self.source_keys) if self.source_keys and len(self.source_keys) == len(all_sources) else ([self.track_key] if len(all_sources) == 1 else []),
             "source": source_code,
             "is_playable": self.is_playable,
             "edited": self.edited,

@@ -11,7 +11,7 @@ import type { UserFile } from "../shared/types.ts";
 import UploadIcon from "../shared/icons/upload.svg?react";
 import CloseIcon from "../shared/icons/close.svg?react";
 import Equalizer from "../entities/Equalizer.tsx";
-import sunStar from "../shared/images/sun-star.svg";
+import SunStar from "../shared/images/sun-star.svg?react";
 
 type OwnMusicProps = {
     files: UserFile[]
@@ -69,7 +69,7 @@ function OwnMusic({ files, playingFileId, onFilesChange, onPlay, onDeleted, onOp
             onDragLeave={() => setIsDragOver(false)}
             onDrop={handleDrop}
         >
-            <img className="own-music-star" src={sunStar} alt=""/>
+            <SunStar className="own-music-star" width="56" height="56" aria-hidden="true"/>
 
             <h2>Своя музыка</h2>
             <p>

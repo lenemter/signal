@@ -20,6 +20,7 @@ export type TrackRead = {
     cover: string
     duration: number
     sources: string[]
+    source_keys?: string[]
     source: string
     edited: boolean
     liked: boolean

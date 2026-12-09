@@ -15,6 +15,7 @@ const ICON_SIZE = { small: 12, row: 18, card: 44, "now-playing": 22 };
 function Cover({ src, size, fallback, onAccent = false }: CoverProps) {
     const [loaded, setLoaded] = useState<string | null>(null);
     const [failed, setFailed] = useState<string[]>([]);
+    const [fading, setFading] = useState<string | null>(null);
 
     const primary = sizedCover(src, size);
     const candidates = [primary, primary !== src ? src : undefined, fallback].filter(
@@ -27,7 +28,7 @@ function Cover({ src, size, fallback, onAccent = false }: CoverProps) {
     const classes = ["cover", size];
     if (!current) {
         classes.push("cover-broken");
-    } else if (!isLoaded) {
+    } else if (!isLoaded || fading === current) {
         classes.push("sk", "cover-loading");
         if (onAccent) {
             classes.push("on-accent");
@@ -45,13 +46,19 @@ function Cover({ src, size, fallback, onAccent = false }: CoverProps) {
                         alt=""
                         loading="lazy"
                         decoding="async"
-                        className={isLoaded ? "" : "hidden"}
+                        className={isLoaded ? (fading === current ? "cover-fade" : "") : "hidden"}
                         ref={(img) => {
                             if (img && img.complete && img.naturalWidth > 0 && loaded !== current) {
                                 setLoaded(current);
                             }
                         }}
-                        onLoad={() => setLoaded(current)}
+                        onLoad={() => {
+                            if (loaded !== current) {
+                                setLoaded(current);
+                                setFading(current);
+                            }
+                        }}
+                        onAnimationEnd={() => setFading(null)}
                         onError={() => setFailed((list) => [...list, current])}
                     />
                 </>

@@ -19,6 +19,7 @@ export type Track = {
     cover: string
     duration: number
     sources: string[]
+    sourceKeys?: string[]
     source: string
     edited?: boolean
     liked?: boolean

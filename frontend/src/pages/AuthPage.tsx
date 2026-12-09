@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import Logo from "../entities/logo.tsx";
 import Grain from "../entities/Grain.tsx";
+import WaveArt from "../entities/WaveArt.tsx";
+import { useWaveMood, waveCssVariables } from "../shared/waveTheme.ts";
 import type { User } from "../shared/types.ts";
 import { login, register } from "../shared/api.ts";
 import ArrowIcon from "../shared/icons/arrow-right.svg?react";
@@ -18,6 +20,7 @@ function AuthPage({ onLogin }: AuthPageProps) {
     const [passwordRepeat, setPasswordRepeat] = useState("");
     const [error, setError] = useState("");
     const [isLoading, setIsLoading] = useState(false);
+    const { style, time } = useWaveMood();
 
     const isLogin = mode === "login";
     const passwordsDiffer = passwordRepeat !== "" && passwordRepeat !== password;
@@ -70,9 +73,10 @@ function AuthPage({ onLogin }: AuthPageProps) {
 
     return (
         <div className="auth">
-            <aside className="auth-aside">
+            <aside className="auth-aside" style={waveCssVariables(style, time)}>
+                <WaveArt style={style} time={time} centered/>
                 <Grain/>
-                <Logo dark/>
+                <Logo/>
 
                 <div className="auth-promo">
                     <h1>Яндекс, Spotify и SoundCloud в одном эфире</h1>

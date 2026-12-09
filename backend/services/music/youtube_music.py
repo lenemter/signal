@@ -398,6 +398,25 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
             raise
         return _to_artist(data, channel_id=cid)
 
+    def get_artist_tracks(self, artist_id: str, limit: int = 100) -> list[TrackDTO]:
+        cid = artist_id.strip()
+        if not _CHANNEL_ID_RE.search(cid):
+            return []
+        try:
+            with _translate_errors():
+                data = self._yt.get_artist(cid) or {}
+                songs = data.get("songs") or {}
+                browse_id = songs.get("browseId")
+                if browse_id:
+                    items = (self._yt.get_playlist(browse_id, limit=limit) or {}).get("tracks") or []
+                else:
+                    items = songs.get("results") or []
+        except AdapterError as e:
+            if e.kind is ErrorKind.UNAVAILABLE:
+                return []
+            raise
+        return [dt for item in items if isinstance(item, dict) and (dt := _to_track(item))][:limit]
+
     def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
         cid = service_id.strip()
         if not _CHANNEL_ID_RE.search(cid):

@@ -107,6 +107,7 @@ class MusicAggregator:
         self._artist_profile_cache: dict[str, tuple[float, AggregatedArtistProfile]] = {}
         self._artist_profile_inflight: dict[str, asyncio.Future[AggregatedArtistProfile | None]] = {}
         self._artist_radio_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
+        self._artist_tracks_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
         self._artist_radio_used_seeds: dict[str, set[str]] = {}
         self._track_radio_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
         self._track_radio_used_seeds: dict[str, set[str]] = {}
@@ -469,10 +470,12 @@ class MusicAggregator:
         for group in by_key.values():
             primary = group[0]
             sources: list[str] = []
+            source_keys: list[str] = []
             for item in group:
                 code = SERVICE_CODE_MAP.get(item.service, str(item.service.value).upper()[:2])
                 if code not in sources:
                     sources.append(code)
+                    source_keys.append(item.track_key)
 
             updated = TrackDTO(
                 service=primary.service,
@@ -488,6 +491,7 @@ class MusicAggregator:
                 external_url=primary.external_url,
                 artwork_url=primary.artwork_url,
                 sources=tuple(sources),
+                source_keys=tuple(source_keys),
                 edited=primary.edited,
                 liked=primary.liked,
             )
@@ -928,6 +932,77 @@ class MusicAggregator:
             t for t in updated_pool
             if f"{t.service.value}:{t.service_id}" not in excluded
         ][:limit]
+
+    async def get_artist_tracks_aggregated(
+        self,
+        *,
+        artist_name: str,
+        known_sources: Mapping[Service, str] | None = None,
+        services: Sequence[Service] = (),
+        adapters_by_service: Mapping[Service, BaseMusicAdapter] | None = None,
+        limit: int = 200,
+    ) -> tuple[list[TrackDTO], list[ServiceErrorDTO]]:
+        adapters = dict(adapters_by_service or {})
+        sources_map = dict(known_sources or {})
+        norm_name = self._norm_text(artist_name)
+        ordered = [*sources_map.keys(), *services]
+        service_list = [
+            s for s in dict.fromkeys(ordered)
+            if s in services and s not in (Service.VK, Service.LOCAL, Service.SOUNDCLOUD)
+        ]
+        cache_key = (
+            f"{norm_name}:{limit}:"
+            + ",".join(f"{s.value}={sources_map.get(s, '')}" for s in service_list)
+        )
+        cached = self._artist_tracks_cache.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < 900.0:
+            return cached[1], []
+
+        errors: list[ServiceErrorDTO] = []
+
+        async def _fetch_one(svc: Service) -> list[TrackDTO]:
+            adapter = adapters.get(svc) or self.get_adapter(svc)
+            if adapter is None:
+                return []
+            artist_id = sources_map.get(svc)
+            if not artist_id:
+                hit, indexed_id = self._lookup_indexed_artist_id(svc, norm_name)
+                artist_id = indexed_id if hit else None
+            if not artist_id:
+                return []
+            try:
+                return await asyncio.wait_for(
+                    asyncio.to_thread(adapter.get_artist_tracks, artist_id, limit),
+                    timeout=self.REQUEST_TIMEOUT_SECONDS * 2,
+                )
+            except AdapterError as e:
+                errors.append(
+                    ServiceErrorDTO(
+                        service=svc,
+                        kind=e.kind,
+                        message=_friendly_error_message(e.kind),
+                        status_code=e.status_code,
+                    )
+                )
+            except TimeoutError:
+                errors.append(
+                    ServiceErrorDTO(
+                        service=svc,
+                        kind=ErrorKind.TIMEOUT,
+                        message=_friendly_error_message(ErrorKind.TIMEOUT),
+                    )
+                )
+            except Exception as e:  # noqa: BLE001
+                log.warning("Artist tracks failed on %s for %r: %s", svc.value, artist_name, e)
+            return []
+
+        results = await asyncio.gather(*(_fetch_one(svc) for svc in service_list))
+        merged = self._aggregate_tracks([t for batch in results for t in batch])[:limit]
+        if merged and not errors:
+            if len(self._artist_tracks_cache) >= 100:
+                self._artist_tracks_cache.clear()
+            self._artist_tracks_cache[cache_key] = (time.monotonic(), merged)
+        return merged, errors
 
     async def get_artist_radio_aggregated(
         self,

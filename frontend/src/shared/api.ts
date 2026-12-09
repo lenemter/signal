@@ -416,6 +416,25 @@ export async function fetchArtistRadio(params: {
     return requestJson(`/api/music/artists/radio?${query.toString()}`);
 }
 
+export async function fetchArtistTracks(params: {
+    name: string
+    sources?: { service: ServiceId, serviceId: string }[]
+    services?: ServiceId[]
+    limit?: number
+}): Promise<ArtistRadioResponse> {
+    const query = new URLSearchParams({
+        name: params.name,
+        limit: String(params.limit ?? 200),
+    });
+    for (const src of params.sources ?? []) {
+        query.append("source", `${src.service}:${src.serviceId}`);
+    }
+    if (params.services && params.services.length > 0) {
+        query.set("services", params.services.join(","));
+    }
+    return requestJson(`/api/music/artists/tracks?${query.toString()}`);
+}
+
 export async function fetchTrackRadio(params: {
     service: ServiceId
     serviceId: string
