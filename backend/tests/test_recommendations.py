@@ -47,6 +47,7 @@ def _make_track_read(
         duration=200,
         duration_ms=200000,
         liked=liked,
+        external_url=None,
     )
 
 
@@ -332,6 +333,7 @@ def test_rank_and_mix_penalizes_zero_duration_and_prefers_similar():
         duration=0,
         duration_ms=0,
         liked=False,
+        external_url=None,
     )
     similar_track = _make_track_read("youtube", "sim_1", "Aerodynamic", "Daft Punk")
 

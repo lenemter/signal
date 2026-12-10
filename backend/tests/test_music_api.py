@@ -464,7 +464,7 @@ def test_like_and_unlike_track_flow(client: TestClient):
 
     # 2. Like track
     put_resp = client.put(
-        "/api/music/tracks/yandex/55555/like",
+        "/api/music/tracks/yandex/55555:55555/like",
         json={"title": "Star Song", "artist": "Super Artist", "cover": "https://img.test/cover.jpg", "duration": 210},
         headers=headers,
     )
@@ -474,40 +474,40 @@ def test_like_and_unlike_track_flow(client: TestClient):
     assert like_data["title"] == "Star Song"
     assert like_data["artist"] == "Super Artist"
     assert like_data["service"] == "yandex"
-    assert like_data["service_id"] == "55555"
+    assert like_data["service_id"] == "55555:55555"
 
     # 3. GET /api/music/me/liked returns this track
     liked_resp = client.get("/api/music/me/liked", headers=headers)
     assert liked_resp.status_code == 200
     liked_list = liked_resp.json()
     assert len(liked_list) >= 1
-    found = next((t for t in liked_list if t["service_id"] == "55555"), None)
+    found = next((t for t in liked_list if t["service_id"] == "55555:55555"), None)
     assert found is not None
     assert found["title"] == "Star Song"
     assert found["liked"] is True
 
-    # 4. GET /api/music/tracks/yandex/55555 reflects liked=True
+    # 4. GET /api/music/tracks/yandex/55555:55555 reflects liked=True
     mock_track = TrackDTO(
         service=Service.YANDEX,
-        service_id="55555",
+        service_id="55555:55555",
         title="Star Song",
         artists=("Super Artist",),
     )
     with patch("app.api.music.aggregator.get_track", new_callable=AsyncMock) as mock_get:
         mock_get.return_value = mock_track
-        track_resp = client.get("/api/music/tracks/yandex/55555", headers=headers)
+        track_resp = client.get("/api/music/tracks/yandex/55555:55555", headers=headers)
     assert track_resp.status_code == 200
     assert track_resp.json()["liked"] is True
 
     # 5. Unlike track
-    del_resp = client.delete("/api/music/tracks/yandex/55555/like", headers=headers)
+    del_resp = client.delete("/api/music/tracks/yandex/55555:55555/like", headers=headers)
     assert del_resp.status_code == 200
     assert del_resp.json()["liked"] is False
 
     # 6. GET /api/music/me/liked no longer has this track
     liked_resp2 = client.get("/api/music/me/liked", headers=headers)
     assert liked_resp2.status_code == 200
-    found2 = next((t for t in liked_resp2.json() if t["service_id"] == "55555"), None)
+    found2 = next((t for t in liked_resp2.json() if t["service_id"] == "55555:55555"), None)
     assert found2 is None
 
 

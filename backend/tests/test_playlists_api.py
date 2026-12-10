@@ -151,7 +151,7 @@ def test_playlist_tracks_add_dedup_pagination_liked_and_remove(client: TestClien
         headers=headers,
         json={
             "service": "yandex",
-            "service_id": "ym2",
+            "service_id": "ym2:ym2",
             "title": "Second",
             "artist": "Artist B",
             "duration": 150,
@@ -163,7 +163,7 @@ def test_playlist_tracks_add_dedup_pagination_liked_and_remove(client: TestClien
 
     # Like second track
     like_res = client.put(
-        "/api/music/tracks/yandex/ym2/like",
+        "/api/music/tracks/yandex/ym2:ym2/like",
         headers=headers,
         json={"title": "Second", "artist": "Artist B", "duration": 150},
     )
@@ -179,7 +179,7 @@ def test_playlist_tracks_add_dedup_pagination_liked_and_remove(client: TestClien
     page2 = client.get(f"/api/playlists/{pl_id}/tracks?offset=1&limit=10", headers=headers)
     assert page2.status_code == 200
     assert len(page2.json()) == 1
-    assert page2.json()[0]["service_id"] == "ym2"
+    assert page2.json()[0]["service_id"] == "ym2:ym2"
     assert page2.json()[0]["liked"] is True
 
     # Remove first track
