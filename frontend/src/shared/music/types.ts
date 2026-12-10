@@ -53,6 +53,8 @@ export type ArtistRead = {
     cover: string | null
     artwork_url?: string | null
     external_url: string | null
+    sources: string[]
+    source_keys?: string[]
 }
 
 export type ArtistSourceRead = {
