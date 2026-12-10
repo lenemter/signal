@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import App from './App.tsx'
 import { SPOTIFY_CALLBACK_PATH, SPOTIFY_CHANNEL } from './shared/music/spotifyAuth.ts'
+import { applyInitialSiteTheme } from './shared/waveTheme.ts'
 
 if (window.location.pathname === SPOTIFY_CALLBACK_PATH) {
   const params = new URLSearchParams(window.location.search)
@@ -24,13 +25,14 @@ if (window.location.pathname === SPOTIFY_CALLBACK_PATH) {
   }
   window.close()
   createRoot(document.getElementById('root')!).render(
-    <div style={{ padding: '24px', fontFamily: 'sans-serif', color: '#fff' }}>
+    <div className="callback-note">
       {payload.error
         ? `Ошибка авторизации Spotify: ${payload.error}`
         : 'Авторизация завершена. Это окно можно закрыть.'}
     </div>,
   )
 } else {
+  applyInitialSiteTheme()
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />

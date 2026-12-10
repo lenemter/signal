@@ -293,6 +293,24 @@ class YandexMusicAdapter(BaseMusicAdapter):
                 return None
         return _to_artist(found[0]) if found else None
 
+    def get_artist_tracks(self, artist_id: str, limit: int = 100) -> list[TrackDTO]:
+        page_size = min(100, max(1, limit))
+        result: list[TrackDTO] = []
+        page = 0
+        with _translate_errors():
+            while len(result) < limit:
+                try:
+                    res = self._client.artists_tracks(artist_id, page=page, page_size=page_size)
+                except (NotFoundError, BadRequestError):
+                    break
+                items = list(getattr(res, "tracks", None) or [])
+                result.extend(dt for t in items if (dt := _to_track(t)))
+                total = getattr(getattr(res, "pager", None), "total", 0) or 0
+                page += 1
+                if not items or page * page_size >= total:
+                    break
+        return result[:limit]
+
     def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
         now = time.monotonic()
         cached = _ARTIST_PROFILE_CACHE.get(service_id)

@@ -67,6 +67,7 @@ function CollageTile({ cover, size }: { cover: string; size: CoverSize }) {
 function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
     const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
     const [failedUrls, setFailedUrls] = useState<string[]>([]);
+    const [fadingUrl, setFadingUrl] = useState<string | null>(null);
     const classes = ["playlist-cover", size];
     if (playlist.unavailable) {
         classes.push("unavailable");
@@ -90,7 +91,7 @@ function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
 
     let content;
     if (activeCover) {
-        if (!isLoaded) {
+        if (!isLoaded || fadingUrl === activeCover) {
             classes.push("sk", "loading");
         }
         content = (
@@ -102,13 +103,19 @@ function PlaylistCover({ playlist, size }: PlaylistCoverProps) {
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    className={isLoaded ? "" : "hidden"}
+                    className={isLoaded ? (fadingUrl === activeCover ? "cover-fade" : "") : "hidden"}
                     ref={(img) => {
                         if (img && img.complete && img.naturalWidth > 0 && loadedUrl !== activeCover) {
                             setLoadedUrl(activeCover);
                         }
                     }}
-                    onLoad={() => setLoadedUrl(activeCover)}
+                    onLoad={() => {
+                        if (loadedUrl !== activeCover) {
+                            setLoadedUrl(activeCover);
+                            setFadingUrl(activeCover);
+                        }
+                    }}
+                    onAnimationEnd={() => setFadingUrl(null)}
                     onError={() => setFailedUrls((prev) => [...prev, activeCover])}
                 />
             </>

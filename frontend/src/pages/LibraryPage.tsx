@@ -64,7 +64,7 @@ function LibraryPage(props: LibraryPageProps) {
     const hiddenPlaylists = playlists.filter((playlist) => playlist.hidden);
 
     function renderPlaylistCard(playlist: LibraryPlaylist) {
-        const classes = ["playlist-card"];
+        const classes = ["playlist-card", "appear"];
         if (playlist.unavailable) {
             classes.push("unavailable");
         }

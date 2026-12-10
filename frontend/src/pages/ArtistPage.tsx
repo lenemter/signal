@@ -3,8 +3,9 @@ import Header from "../widgets/Header.tsx";
 import PlaylistView from "../widgets/PlaylistView.tsx";
 import TrackRow from "../entities/TrackRow.tsx";
 import PlaylistCover from "../entities/PlaylistCover.tsx";
-import { PlaylistCardSkeleton, TrackListSkeleton } from "../entities/Skeleton.tsx";
-import { fetchArtistProfile, fetchArtistRadio } from "../shared/api.ts";
+import { PlaylistCardSkeleton, Skeleton, TrackListSkeleton } from "../entities/Skeleton.tsx";
+import { fetchArtistProfile, fetchArtistRadio, fetchArtistTracks } from "../shared/api.ts";
+import { getTrackIdentity } from "../shared/track.ts";
 import { useAppContext } from "../shared/AppContext.tsx";
 import {
     deleteInflightArtistRequest,
@@ -24,6 +25,7 @@ import type { ArtistAlbumRead, ArtistProfileRead, ServiceId } from "../shared/mu
 import type { ArtistRef, SearchCollectionRef } from "../shared/route.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import PlayIcon from "../shared/icons/play.svg?react";
+import SkeletonSwap from "../entities/SkeletonSwap.tsx";
 
 type ArtistPageProps = {
     artist: ArtistRef
@@ -94,8 +96,9 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
     const [profile, setProfile] = useState<ArtistProfileRead | null>(initialCached);
     const [isLoading, setIsLoading] = useState(initialCached === null);
     const [error, setError] = useState("");
-    const [isBioExpanded, setIsBioExpanded] = useState(false);
     const [isStartingRadio, setIsStartingRadio] = useState(false);
+    const [allTracksState, setAllTracksState] = useState<{ key: string, tracks: Track[] } | null>(null);
+    const [isLoadingAll, setIsLoadingAll] = useState(false);
     const radioPrefetchingRef = useRef(false);
 
     useEffect(() => {
@@ -167,6 +170,47 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
         () => (profile?.top_tracks ?? []).map(trackFromRead),
         [profile],
     );
+
+    const profileKey = profile ? profile.service + ":" + profile.service_id : "";
+    const allTracks = allTracksState?.key === profileKey ? allTracksState.tracks : null;
+    const shownTracks = allTracks ?? topTracks;
+
+    async function handleShowAll() {
+        if (!profile || isLoadingAll) {
+            return;
+        }
+        if (allTracks) {
+            setAllTracksState(null);
+            return;
+        }
+        setIsLoadingAll(true);
+        const key = profileKey;
+        try {
+            const res = await fetchArtistTracks({
+                name: profile.name,
+                sources: profile.sources.map((s) => ({ service: s.service, serviceId: s.service_id })),
+                services: activeServices,
+            });
+            const seen = new Set<string>();
+            const merged = [...topTracks, ...res.tracks.map(trackFromRead)].filter((track) => {
+                const identity = getTrackIdentity(track);
+                if (seen.has(identity)) {
+                    return false;
+                }
+                seen.add(identity);
+                return true;
+            });
+            if (merged.length <= topTracks.length) {
+                showToast("Других треков исполнителя не нашлось");
+                return;
+            }
+            setAllTracksState({ key, tracks: merged });
+        } catch {
+            showToast("Не удалось загрузить все треки исполнителя");
+        } finally {
+            setIsLoadingAll(false);
+        }
+    }
 
     async function handleStartRadio() {
         if (!profile || isStartingRadio) {
@@ -262,24 +306,43 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                     ← НАЗАД
                 </button>
 
-                {isLoading ? (
+                <SkeletonSwap isLoading={isLoading} skeleton={(
                     <>
-                        <div className="artist-hero artist-hero-skeleton">
-                            <div className="artist-avatar skeleton-block"/>
+                        <div className="artist-hero" aria-busy="true" aria-label="Загружаем исполнителя">
+                            <div className="artist-avatar">
+                                <Skeleton width="100%" height="100%" radius="50%"/>
+                            </div>
                             <div className="artist-hero-meta">
-                                <div className="skeleton-line skeleton-line-short"/>
-                                <div className="skeleton-line skeleton-line-title"/>
-                                <div className="skeleton-line skeleton-line-mid"/>
+                                <Skeleton width={96} height={12}/>
+                                <Skeleton width="min(380px, 70%)" height={44} radius={12}/>
+                                <Skeleton width={120} height={14}/>
+                                <div className="artist-actions">
+                                    <Skeleton width={214} height={48} radius={26}/>
+                                    <Skeleton width={100} height={48} radius={26}/>
+                                    <Skeleton width={36} height={24} radius={6}/>
+                                    <Skeleton width={36} height={24} radius={6}/>
+                                </div>
                             </div>
                         </div>
-                        <TrackListSkeleton count={6}/>
-                        <div className="playlist-grid">
-                            {[0, 1, 2, 3].map((idx) => (
-                                <PlaylistCardSkeleton key={idx} index={idx}/>
-                            ))}
+                        <div className="search-group">
+                            <div className="section-header">
+                                <Skeleton width={260} height={30} radius={10}/>
+                            </div>
+                            <TrackListSkeleton count={5}/>
+                        </div>
+                        <div className="search-group">
+                            <div className="section-header">
+                                <Skeleton width={230} height={30} radius={10}/>
+                            </div>
+                            <div className="playlist-grid">
+                                {[0, 1, 2, 3].map((idx) => (
+                                    <PlaylistCardSkeleton key={idx} index={idx}/>
+                                ))}
+                            </div>
                         </div>
                     </>
-                ) : error ? (
+                )}>
+                {error ? (
                     <div className="artist-empty">
                         <p className="search-note error">{error}</p>
                         <button type="button" className="button outline-light small" onClick={onBack}>
@@ -288,7 +351,7 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                     </div>
                 ) : profile && (
                     <>
-                        <div className="artist-hero">
+                        <div className="artist-hero appear">
                             <div className="artist-avatar">
                                 {avatarUrl ? (
                                     <img src={avatarUrl} alt={displayName}/>
@@ -348,23 +411,6 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                                         </div>
                                     )}
                                 </div>
-
-                                {profile.description && (
-                                    <div className="artist-bio">
-                                        <p className={isBioExpanded ? "artist-bio-text expanded" : "artist-bio-text"}>
-                                            {profile.description}
-                                        </p>
-                                        {profile.description.length > 220 && (
-                                            <button
-                                                type="button"
-                                                className="link-plain section-link"
-                                                onClick={() => setIsBioExpanded((v) => !v)}
-                                            >
-                                                {isBioExpanded ? "Свернуть" : "Читать полностью"}
-                                            </button>
-                                        )}
-                                    </div>
-                                )}
                             </div>
                         </div>
 
@@ -375,20 +421,23 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                         )}
 
                         {topTracks.length > 0 && (
-                            <div className="search-group">
+                            <div className="search-group appear">
                                 <div className="section-header">
-                                    <h2>Популярные треки</h2>
-                                    <span className="mono">{topTracks.length}</span>
+                                    <h2>{allTracks ? "Все треки" : "Популярные треки"}</h2>
+                                    <span className="mono">{shownTracks.length}</span>
+                                    <button type="button" className="link-plain section-link" onClick={handleShowAll} disabled={isLoadingAll}>
+                                        {isLoadingAll ? "ЗАГРУЖАЕМ…" : allTracks ? "ТОЛЬКО ПОПУЛЯРНЫЕ" : "ВСЕ ТРЕКИ →"}
+                                    </button>
                                 </div>
                                 <ol className="track-list">
-                                    {topTracks.map((track, idx) => (
+                                    {shownTracks.map((track, idx) => (
                                         <TrackRow
                                             key={track.id}
                                             track={track}
                                             number={idx + 1}
                                             isPlaying={track.id === currentTrack.id}
                                             services={services}
-                                            onPlay={() => onPlayTrack(track, topTracks)}
+                                            onPlay={() => onPlayTrack(track, shownTracks)}
                                             onUnavailableClick={onOpenSources}
                                         />
                                     ))}
@@ -397,7 +446,7 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                         )}
 
                         {profile.albums.length > 0 && (
-                            <div className="search-group">
+                            <div className="search-group appear">
                                 <div className="section-header">
                                     <h2>Альбомы и синглы</h2>
                                     <span className="mono">{profile.albums.length}</span>
@@ -432,7 +481,7 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                         )}
 
                         {profile.related_artists.length > 0 && (
-                            <div className="search-group">
+                            <div className="search-group appear">
                                 <div className="section-header">
                                     <h2>Похожие исполнители</h2>
                                     <span className="mono">{profile.related_artists.length}</span>
@@ -453,13 +502,16 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                                             >
                                                 <span className="artist-card-avatar">
                                                     {relCover ? (
-                                                        <img src={relCover} alt={rel.name}/>
+                                                        <img src={relCover} alt="" loading="lazy"/>
                                                     ) : (
-                                                        <span className="artist-avatar-fallback">{rel.name[0]?.toUpperCase() ?? "?"}</span>
+                                                        <span className="artist-avatar-fallback" aria-hidden="true">{rel.name[0]?.toUpperCase() ?? "?"}</span>
                                                     )}
                                                 </span>
                                                 <span className="artist-card-name">{rel.name}</span>
-                                                <span className="artist-card-service mono">{SERVICE_CODES[rel.service] ?? rel.service.toUpperCase()}</span>
+                                                <span className="playlist-card-subtitle search-card-meta artist-card-meta">
+                                                    <span>Исполнитель</span>
+                                                    <span className="tag" title={getServiceName(rel.service)}>{SERVICE_CODES[rel.service] ?? rel.service.toUpperCase()}</span>
+                                                </span>
                                             </button>
                                         );
                                     })}
@@ -468,6 +520,7 @@ function ArtistPage({ artist, selectedCollectionRef = null, onSelectCollection, 
                         )}
                     </>
                 )}
+                </SkeletonSwap>
             </section>
         </main>
     );

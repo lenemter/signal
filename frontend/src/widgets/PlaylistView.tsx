@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TrackRow from "../entities/TrackRow.tsx";
-import { TrackListSkeleton } from "../entities/Skeleton.tsx";
+import { Skeleton, TrackListSkeleton } from "../entities/Skeleton.tsx";
 import PlaylistCover from "../entities/PlaylistCover.tsx";
 import { fetchServiceAlbum, fetchServicePlaylist } from "../shared/api.ts";
 import { trackFromRead } from "../shared/music/convert.ts";
@@ -15,6 +15,8 @@ import { useVirtualWindow } from "../shared/useVirtualWindow.ts";
 import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { Service, Track } from "../shared/types.ts";
 import PlayIcon from "../shared/icons/play.svg?react";
+import PlusIcon from "../shared/icons/plus.svg?react";
+import SkeletonSwap from "../entities/SkeletonSwap.tsx";
 
 type PlaylistViewProps = {
     playlist: LibraryPlaylist
@@ -213,7 +215,9 @@ function PlaylistView(props: PlaylistViewProps) {
                                 ? "ПЛЕЙЛИСТ · " + serviceName.toUpperCase()
                                 : kindLabels[displayPlaylist.kind]}
                     </span>
-                    <h1 className="library-title">{displayPlaylist.name || "Загрузка…"}</h1>
+                    {displayPlaylist.name
+                        ? <h1 className="library-title appear">{displayPlaylist.name}</h1>
+                        : <Skeleton className="playlist-title-skeleton" width="60%" height={40} radius={10}/>}
                     <span className="mono">{displayPlaylist.unavailable ? displayPlaylist.subtitle : meta.join(" · ")}</span>
                     <div className="playlist-actions">
                         {displayPlaylist.unavailable ? (
@@ -227,11 +231,17 @@ function PlaylistView(props: PlaylistViewProps) {
                         {displayPlaylist.kind === "album" && (
                             <button
                                 type="button"
-                                className={albumSaved ? "button outline-light small active" : "button outline-light small"}
+                                className={albumSaved ? "button accent small" : "button outline-light small"}
+                                aria-pressed={albumSaved}
                                 disabled={isSavingAlbum}
                                 onClick={handleToggleSaveAlbum}
                             >
-                                {albumSaved ? "В медиатеке ✓" : "+ В медиатеку"}
+                                {albumSaved ? (
+                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M5 12.5l4.5 4.5L19 7.5"/>
+                                    </svg>
+                                ) : <PlusIcon width={18} height={18}/>}
+                                {albumSaved ? "В медиатеке" : "В медиатеку"}
                             </button>
                         )}
                         {displayPlaylist.kind === "user" && (
@@ -249,23 +259,11 @@ function PlaylistView(props: PlaylistViewProps) {
                 </div>
             </div>
 
-            {isLoading && <TrackListSkeleton count={Math.min(Math.max(playlist.tracksCount || 6, 3), 8)}/>}
-            {error && <p className="auth-error">{error}</p>}
-
-            {!isLoading && !error && !playlist.unavailable && tracks.length === 0 && (
-                <div className="library-empty">
-                    <p>
-                        {playlist.kind === "liked" && "Ставьте сердечко трекам — они будут собираться здесь. Лайки из подключённых сервисов тоже появятся тут."}
-                        {playlist.kind === "user" && "Плейлист пуст. Нажмите «+» у любого трека в поиске, рекомендациях или медиатеке, чтобы добавить его сюда."}
-                        {(playlist.kind === "service" || playlist.kind === "album") && "В этом списке нет треков, которые можно показать."}
-                    </p>
-                </div>
-            )}
-
+            <SkeletonSwap isLoading={isLoading} skeleton={<TrackListSkeleton count={Math.min(Math.max(playlist.tracksCount || 6, 3), 8)}/>}>
             {tracks.length > 0 && (
                 <ol
                     ref={listRef}
-                    className="track-list"
+                    className="track-list appear"
                     style={paddingTop > 0 || paddingBottom > 0 ? { paddingTop, paddingBottom } : undefined}
                 >
                     {visibleTracks.map((track, index) => (
@@ -282,6 +280,19 @@ function PlaylistView(props: PlaylistViewProps) {
                     ))}
                 </ol>
             )}
+            </SkeletonSwap>
+            {error && <p className="auth-error">{error}</p>}
+
+            {!isLoading && !error && !playlist.unavailable && tracks.length === 0 && (
+                <div className="library-empty">
+                    <p>
+                        {playlist.kind === "liked" && "Ставьте сердечко трекам — они будут собираться здесь. Лайки из подключённых сервисов тоже появятся тут."}
+                        {playlist.kind === "user" && "Плейлист пуст. Нажмите «+» у любого трека в поиске, рекомендациях или медиатеке, чтобы добавить его сюда."}
+                        {(playlist.kind === "service" || playlist.kind === "album") && "В этом списке нет треков, которые можно показать."}
+                    </p>
+                </div>
+            )}
+
         </section>
     )
 }

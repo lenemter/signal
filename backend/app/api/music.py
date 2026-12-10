@@ -1385,6 +1385,39 @@ async def get_artist_radio(
     return await _build_radio_response(db, current_user, tracks, errors)
 
 
+@router.get("/artists/tracks", response_model=ArtistRadioResponse)
+async def get_artist_tracks(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    name: str = Query(..., min_length=1, description="Artist name"),
+    source: Annotated[list[str] | None, Query(description="Known artist service:service_id pairs")] = None,
+    services: Annotated[ServiceListParam | None, Query(description="Comma-separated services")] = None,
+    limit: int = Query(200, ge=1, le=300),
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> ArtistRadioResponse:
+    """Return the artist's full track list merged across enabled services."""
+    from services.music.dto import Service as MusicService
+
+    target_services, user_adapters = await _resolve_radio_context(db, current_user, services)
+    known: dict[MusicService, str] = {}
+    for raw in source or []:
+        srv_str, sep, sid = raw.partition(":")
+        if not sep or not sid:
+            continue
+        try:
+            known.setdefault(MusicService(srv_str), sid)
+        except ValueError:
+            continue
+
+    tracks, errors = await aggregator.get_artist_tracks_aggregated(
+        artist_name=name,
+        known_sources=known,
+        services=target_services,
+        adapters_by_service=user_adapters,
+        limit=limit,
+    )
+    return await _build_radio_response(db, current_user, tracks, errors)
+
+
 @router.get("/tracks/radio", response_model=ArtistRadioResponse)
 async def get_track_radio(
     db: Annotated[AsyncSession, Depends(get_db)],

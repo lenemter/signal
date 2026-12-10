@@ -8,6 +8,7 @@ import type { Service, Track } from "../shared/types.ts";
 import { getServiceName } from "../shared/music/services.ts";
 import { setTrackLiked, useIsTrackLiked } from "../shared/favorites.ts";
 import { openAddToPlaylist } from "../shared/playlists.ts";
+import { trackFromSource } from "../shared/track.ts";
 import PlusIcon from "../shared/icons/plus.svg?react";
 import RadioIcon from "../shared/icons/radio.svg?react";
 import CloseIcon from "../shared/icons/close.svg?react";
@@ -28,7 +29,8 @@ type TrackRowProps = {
 }
 
 function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, removeTitle = "Убрать из плейлиста", onUnavailableClick }: TrackRowProps) {
-    const { onOpenArtist, onStartTrackRadio } = useAppContext();
+    const { onOpenArtist, onStartTrackRadio, currentTrack } = useAppContext();
+    const playingSource = isPlaying ? currentTrack?.source : undefined;
     const isLiked = useIsTrackLiked(track);
 
     const artistNames = track.artists && track.artists.length > 1
@@ -91,15 +93,31 @@ function TrackRow({ track, number, isPlaying, services, onPlay, onRemove, remove
             )}
 
             <span className="tags">
-                {track.sources.map((source) => (
-                    <span
-                        key={source}
-                        className={isPlaying && source === track.source ? "tag active" : "tag"}
-                        title={getTagTitle(source)}
-                    >
-                        {source}
-                    </span>
-                ))}
+                {track.sources.map((source) => {
+                    const variant = track.unavailable ? null : trackFromSource(track, source);
+                    const className = source === (playingSource ?? (isPlaying ? track.source : undefined)) ? "tag active" : "tag";
+                    if (!variant) {
+                        return (
+                            <span key={source} className={className} title={getTagTitle(source)}>
+                                {source}
+                            </span>
+                        );
+                    }
+                    return (
+                        <button
+                            key={source}
+                            type="button"
+                            className={className + " tag-button"}
+                            title={"Включить из " + getTagTitle(source)}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onPlay(variant);
+                            }}
+                        >
+                            {source}
+                        </button>
+                    );
+                })}
             </span>
 
             <span className="mono track-time">{formatTime(playedDuration(track, track.duration))}</span>

@@ -24,6 +24,7 @@ class TrackRead(BaseModel):
     duration: int = 0
     duration_ms: int | None = None
     sources: list[str] = []
+    source_keys: list[str] = []
     source: str
     is_playable: bool = True
     edited: bool = False

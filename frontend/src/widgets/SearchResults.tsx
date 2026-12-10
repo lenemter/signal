@@ -17,6 +17,7 @@ import type { LibraryPlaylist } from "../shared/usePlaylists.ts";
 import type { SearchCollectionRef, SearchFilter } from "../shared/route.ts";
 import type { Service, Track, UserFile } from "../shared/types.ts";
 import PlayIcon from "../shared/icons/play.svg?react";
+import PlusIcon from "../shared/icons/plus.svg?react";
 
 type SearchResultsProps = {
     query: string
@@ -55,7 +56,7 @@ const PREVIEW_TRACKS_LIMIT = 8;
 const PREVIEW_CARDS_LIMIT = 12;
 
 function albumToLibraryPlaylist(album: AlbumRead): LibraryPlaylist {
-    const subtitleParts = [album.subtitle || album.artist || "Альбом", getServiceName(album.service)];
+    const subtitleParts = [album.subtitle || album.artist || "Альбом"];
     return {
         id: `album:${album.service}:${album.service_id}`,
         kind: "album",
@@ -74,7 +75,7 @@ function albumToLibraryPlaylist(album: AlbumRead): LibraryPlaylist {
 
 function playlistToLibraryPlaylist(playlist: PlaylistSearchResult): LibraryPlaylist {
     const countText = playlist.tracks_count ? trackCount(playlist.tracks_count) : null;
-    const subtitleParts = [playlist.owner_name, countText, getServiceName(playlist.service)];
+    const subtitleParts = [playlist.owner_name, countText];
     return {
         id: `service:${playlist.service}:${playlist.service_id}`,
         kind: "service",
@@ -420,10 +421,35 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 </div>
             )}
 
-            {!showLoading && showArtists && (
-                <div className="search-group">
+            {!showLoading && showTracks && (
+                <div className="search-group appear">
                     <div className="search-group-header">
-                        <h3 className="search-group-title">Исполнители</h3>
+                        <h2>Треки</h2>
+                        {filter === "all" && tracks.length > PREVIEW_TRACKS_LIMIT && (
+                            <button type="button" className="link-plain section-link" onClick={() => setFilter("track")}>
+                                ВСЕ ТРЕКИ ({tracks.length}) →
+                            </button>
+                        )}
+                    </div>
+                    <ol className="track-list">
+                        {visibleTracks.map((track, index) => (
+                            <TrackRow
+                                key={track.id}
+                                track={track}
+                                number={index + 1}
+                                isPlaying={track.id === currentTrack.id}
+                                services={services}
+                                onPlay={(item) => onPlay(item, tracks)}
+                            />
+                        ))}
+                    </ol>
+                </div>
+            )}
+
+            {!showLoading && showArtists && (
+                <div className="search-group appear">
+                    <div className="search-group-header">
+                        <h2>Исполнители</h2>
                         {filter === "all" && artists.length > PREVIEW_CARDS_LIMIT && (
                             <button type="button" className="link-plain section-link" onClick={() => setFilter("artist")}>
                                 ВСЕ ИСПОЛНИТЕЛИ ({artists.length}) →
@@ -447,13 +473,16 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                                 >
                                     <span className="artist-card-avatar">
                                         {avatar ? (
-                                            <img src={avatar} alt={artist.name}/>
+                                            <img src={avatar} alt="" loading="lazy"/>
                                         ) : (
-                                            <span className="artist-avatar-fallback">{artist.name[0]?.toUpperCase() ?? "?"}</span>
+                                            <span className="artist-avatar-fallback" aria-hidden="true">{artist.name[0]?.toUpperCase() ?? "?"}</span>
                                         )}
                                     </span>
                                     <span className="artist-card-name">{artist.name}</span>
-                                    <span className="artist-card-service mono">{badge}</span>
+                                    <span className="playlist-card-subtitle search-card-meta artist-card-meta">
+                                        <span>Исполнитель</span>
+                                        <span className="tag" title={getServiceName(artist.service)}>{badge}</span>
+                                    </span>
                                 </button>
                             );
                         })}
@@ -461,35 +490,10 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                 </div>
             )}
 
-            {!showLoading && showTracks && (
-                <div className="search-group">
-                    <div className="search-group-header">
-                        <h3 className="search-group-title">Треки</h3>
-                        {filter === "all" && tracks.length > PREVIEW_TRACKS_LIMIT && (
-                            <button type="button" className="link-plain section-link" onClick={() => setFilter("track")}>
-                                ВСЕ ТРЕКИ ({tracks.length}) →
-                            </button>
-                        )}
-                    </div>
-                    <ol className="track-list">
-                        {visibleTracks.map((track, index) => (
-                            <TrackRow
-                                key={track.id}
-                                track={track}
-                                number={index + 1}
-                                isPlaying={track.id === currentTrack.id}
-                                services={services}
-                                onPlay={(item) => onPlay(item, tracks)}
-                            />
-                        ))}
-                    </ol>
-                </div>
-            )}
-
             {!showLoading && showAlbums && (
-                <div className="search-group">
+                <div className="search-group appear">
                     <div className="search-group-header">
-                        <h3 className="search-group-title">Альбомы</h3>
+                        <h2>Альбомы</h2>
                         {filter === "all" && albums.length > PREVIEW_CARDS_LIMIT && (
                             <button type="button" className="link-plain section-link" onClick={() => setFilter("album")}>
                                 ВСЕ АЛЬБОМЫ ({albums.length}) →
@@ -514,13 +518,12 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                                     >
                                         <div className="search-card-cover">
                                             <PlaylistCover playlist={card} size="card"/>
-                                            <span className="tag search-card-badge">{badge}</span>
                                             <span className="search-card-play" aria-hidden="true">
                                                 <PlayIcon width={18} height={18}/>
                                             </span>
                                         </div>
                                         <span className="playlist-card-title">{card.name}</span>
-                                        <span className="playlist-card-subtitle">{card.subtitle}</span>
+                                        <span className="playlist-card-subtitle search-card-meta">{card.subtitle && <span>{card.subtitle}</span>}<span className="tag" title={getServiceName(album.service)}>{badge}</span></span>
                                     </button>
                                     <button
                                         type="button"
@@ -547,7 +550,11 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                                             });
                                         }}
                                     >
-                                        {saved ? "✓" : "+"}
+                                        {saved ? (
+                                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                <path d="M5 12.5l4.5 4.5L19 7.5"/>
+                                            </svg>
+                                        ) : <PlusIcon width={18} height={18}/>}
                                     </button>
                                 </div>
                             );
@@ -557,9 +564,9 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             )}
 
             {!showLoading && showPlaylists && (
-                <div className="search-group">
+                <div className="search-group appear">
                     <div className="search-group-header">
-                        <h3 className="search-group-title">Плейлисты</h3>
+                        <h2>Плейлисты</h2>
                         {filter === "all" && playlists.length > PREVIEW_CARDS_LIMIT && (
                             <button type="button" className="link-plain section-link" onClick={() => setFilter("playlist")}>
                                 ВСЕ ПЛЕЙЛИСТЫ ({playlists.length}) →
@@ -583,13 +590,12 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                                 >
                                     <div className="search-card-cover">
                                         <PlaylistCover playlist={card} size="card"/>
-                                        <span className="tag search-card-badge">{badge}</span>
                                         <span className="search-card-play" aria-hidden="true">
                                             <PlayIcon width={18} height={18}/>
                                         </span>
                                     </div>
                                     <span className="playlist-card-title">{card.name}</span>
-                                    <span className="playlist-card-subtitle">{card.subtitle}</span>
+                                    <span className="playlist-card-subtitle search-card-meta">{card.subtitle && <span>{card.subtitle}</span>}<span className="tag" title={getServiceName(playlist.service)}>{badge}</span></span>
                                 </button>
                             );
                         })}
@@ -598,7 +604,7 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
             )}
 
             {!showLoading && hasMoreByFilter[filter] && (filter !== "all" || tracks.length <= PREVIEW_TRACKS_LIMIT) && (
-                <div style={{ display: "flex", justifyContent: "center", marginTop: "16px" }}>
+                <div className="search-more">
                     <button
                         type="button"
                         className="button outline-light"

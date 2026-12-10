@@ -431,16 +431,16 @@ function ServiceLink({ service, deviceCode, onLinked, onRestart, onCancel }: Ser
                             В поле <strong>Redirect URI</strong> добавьте адрес формата{" "}
                             <code>https://...</code> (для сайта) или <code>http://127.0.0.1:...</code> (локально; <code>localhost</code> Spotify не принимает):
                             {isLocalhostHttp() ? (
-                                <p className="auth-error" style={{ marginTop: "6px" }}>
+                                <p className="auth-error link-step-note">
                                     Сейчас сайт открыт по <code>localhost</code> — Spotify отклонит такой Redirect URI.{" "}
-                                    <a href={getLoopbackAppUrl()} style={{ color: "inherit", textDecoration: "underline" }}>
+                                    <a className="link-inherit" href={getLoopbackAppUrl()}>
                                         Откройте приложение через 127.0.0.1
                                     </a>{" "}
                                     (или используйте <code>https://</code>).
                                 </p>
                             ) : (
-                                <div className="device-code" style={{ marginTop: "6px" }}>
-                                    <span className="device-code-value" style={{ fontSize: "12px", wordBreak: "break-all" }}>
+                                <div className="device-code link-step-note">
+                                    <span className="device-code-value device-code-url">
                                         {getSpotifyRedirectUri()}
                                     </span>
                                     <button type="button" className="link-plain section-link" onClick={copyRedirectUri}>

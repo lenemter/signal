@@ -42,6 +42,22 @@ function loadYouTubeApi() {
     return apiReady;
 }
 
+function describeYoutubeError(code: number) {
+    if (code === 2) {
+        return "YouTube не нашёл это видео: неверная ссылка";
+    }
+    if (code === 5) {
+        return "Браузер не смог проиграть это видео YouTube";
+    }
+    if (code === 100) {
+        return "Видео удалено или стало приватным";
+    }
+    if (code === 101 || code === 150) {
+        return "Автор видео запретил воспроизведение на других сайтах";
+    }
+    return "YouTube не разрешает проиграть это видео здесь";
+}
+
 export function createYouTubeEngine(events: EngineEvents): PlayerEngine {
     let player: YouTubePlayer | null = null;
     let isReady = false;
@@ -97,9 +113,9 @@ export function createYouTubeEngine(events: EngineEvents): PlayerEngine {
                             events.onEnded();
                         }
                     },
-                    onError: () => {
+                    onError: (event: { data: number }) => {
                         if (!isDestroyed) {
-                            events.onError("YouTube не разрешает проиграть это видео здесь");
+                            events.onError(describeYoutubeError(event.data));
                         }
                     },
                 },

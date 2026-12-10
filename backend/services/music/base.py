@@ -102,6 +102,14 @@ class BaseMusicAdapter(ABC):
         """Fetch personalized recommendations/wave tracks for the authenticated user."""
         return []
 
+    def get_artist_tracks(
+        self,
+        artist_id: str,
+        limit: int = 100,
+    ) -> list[TrackDTO]:
+        """Fetch the artist's full track list, most popular first."""
+        return []
+
     def get_artist_radio(
         self,
         artist_id: str,

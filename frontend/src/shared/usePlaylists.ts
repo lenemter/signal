@@ -12,6 +12,7 @@ import {
 } from "./savedAlbums.ts";
 import { clearTrimsCache, syncTrims } from "./player/trims.ts";
 import { seededShuffle } from "./waveStream.ts";
+import { getTrackIdentity } from "./track.ts";
 import { trackFromFile, trackFromRead } from "./music/convert.ts";
 import { getServiceName } from "./music/services.ts";
 import { coverUrl } from "./coverTemplates.ts";
@@ -311,7 +312,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
             .slice(0, CONTINUE_COUNT);
     }, [playlists, playlistPlays]);
 
-    const localWave = useMemo(() => buildWave(playlists, recentTracks, historyTracks), [playlists, recentTracks, historyTracks]);
+    const localWave = useMemo(() => buildWave(playlists, recentTracks), [playlists, recentTracks, historyTracks]);
 
     const wave = useMemo<DailyWave>(() => {
         if (!remoteWave || remoteWave.tracks.length === 0) {
@@ -329,8 +330,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         return {
             seed: remoteWave.seed,
             date: localWave.date,
-            title: localWave.title,
-            description: describeWave(resolved, historyTracks),
+            description: describeWave(resolved),
             tracks: resolved,
             duration: sumDuration(resolved),
         };
@@ -377,52 +377,25 @@ const CONTINUE_COUNT = 5;
 export type DailyWave = {
     seed: string
     date: string
-    title: string
     description: string
     tracks: Track[]
     duration: number
 }
 
-function getWaveTitle(hour: number) {
-    if (hour >= 5 && hour < 12) {
-        return "Утренний эфир";
-    }
-    if (hour >= 12 && hour < 17) {
-        return "Дневной эфир";
-    }
-    if (hour >= 17 && hour < 22) {
-        return "Эфир на закате";
-    }
-    return "Ночной эфир";
-}
-
-function joinNames(names: string[]) {
-    if (names.length <= 1) {
-        return names[0] ?? "";
-    }
-    return names.slice(0, -1).join(", ") + " и " + names[names.length - 1];
-}
-
-function describeWave(tracks: Track[], history: Track[]) {
+function describeWave(tracks: Track[]) {
     if (tracks.length === 0) {
         return "Поставьте лайки, соберите плейлист или загрузите свою музыку — волна дня соберётся из них.";
     }
-    const historyKeys = new Set(history.map(getTrackKey));
-    const names = [...new Set(tracks.map((track) => getServiceName(track.service ?? track.source)))];
-    const fromHistory = tracks.filter((track) => historyKeys.has(getTrackKey(track))).length;
-    return "Персональная волна из ваших лайков, плейлистов"
-        + (fromHistory > 0 ? " и недавних прослушиваний" : "")
-        + (names.length > 0 ? ". Источники: " + joinNames(names) : "")
-        + ". Один поток — без переключения приложений.";
+    return "Персональная волна из ваших лайков, плейлистов и недавних прослушиваний. Один поток — без переключения приложений.";
 }
 
-function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track[]): DailyWave {
+function buildWave(playlists: LibraryPlaylist[], recent: Track[]): DailyWave {
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0") + "." + String(now.getMonth() + 1).padStart(2, "0");
     const pool = new Map<string, Track>();
     const add = (track: Track) => {
-        if (track.service && !track.unavailable && !pool.has(getTrackKey(track))) {
-            pool.set(getTrackKey(track), track);
+        if (track.service && !track.unavailable && !pool.has(getTrackIdentity(track))) {
+            pool.set(getTrackIdentity(track), track);
         }
     };
 
@@ -431,7 +404,7 @@ function buildWave(playlists: LibraryPlaylist[], recent: Track[], history: Track
     const seed = day + "." + now.getFullYear();
     const tracks = seededShuffle([...pool.values()], seed);
     const duration = sumDuration(tracks);
-    const description = describeWave(tracks, history);
+    const description = describeWave(tracks);
 
-    return { seed, date: day, title: getWaveTitle(now.getHours()), description, tracks, duration };
+    return { seed, date: day, description, tracks, duration };
 }
