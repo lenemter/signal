@@ -32,7 +32,7 @@ class TrackRead(BaseModel):
     playback: PlaybackInfo | None = None
     direct_audio_url: str | None = None
     stream_url: str | None = None
-    external_url: str | None = None
+    external_url: str | None
 
 
 class LikeRequest(BaseModel):

@@ -817,6 +817,7 @@ async def like_track(
         synced=synced,
         direct_audio_url=stream_url,
         stream_url=stream_url,
+        external_url=None,
     )
 
 
@@ -899,6 +900,7 @@ async def unlike_track(
         is_playable=True,
         liked=False,
         synced=synced,
+        external_url=None,
     )
 
 

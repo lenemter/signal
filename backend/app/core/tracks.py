@@ -266,6 +266,21 @@ async def build_tracks_from_records(
         elif srv == Service.YANDEX:
             stream_url = yandex_proxy_url(srv, row.service_id, user_id)
 
+        external_url: str | None = None
+        if srv == Service.YOUTUBE:
+            external_url = f"https://music.youtube.com/watch?v={row.service_id}"
+        elif srv == Service.SPOTIFY:
+            external_url = f"https://open.spotify.com/track/{row.service_id}"
+        elif srv == Service.YANDEX:
+            yandex_track_id, yandex_album_id= row.service_id.split(":", 2)
+            external_url = f"https://music.yandex.ru/album/{yandex_album_id}/track/{yandex_track_id}"
+        elif srv == Service.VK:
+            external_url = row.service_id
+        elif srv == Service.LOCAL:
+            pass
+        else:
+            logger.warning(f"Service {srv} is not yet available")
+
         tracks_out.append(
             TrackRead(
                 id=numeric_id,
@@ -285,6 +300,7 @@ async def build_tracks_from_records(
                 liked=is_liked,
                 direct_audio_url=stream_url,
                 stream_url=stream_url,
+                external_url=external_url,
                 playback=PlaybackInfo(
                     kind="direct_url",
                     ref=stream_url,
