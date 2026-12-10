@@ -145,6 +145,13 @@ class ArtistDTO(BaseModel):
     artwork_url: str | None = None
     external_url: str | None = None
 
+    sources: tuple[str, ...] = ()
+    source_keys: tuple[str, ...] = ()
+
+    @property
+    def artist_key(self) -> str:
+        return f"{self.service}:{self.service_id}"
+
 
 class ArtistProfileDTO(BaseModel):
     model_config = ConfigDict(frozen=True)

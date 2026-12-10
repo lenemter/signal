@@ -459,7 +459,6 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                     <div className="artist-grid">
                         {visibleArtists.map((artist) => {
                             const avatar = coverUrl(artist.artwork_url || artist.cover);
-                            const badge = SERVICE_CODES[artist.service] ?? artist.service.toUpperCase();
                             return (
                                 <button
                                     key={artist.service + ":" + artist.service_id}
@@ -481,7 +480,12 @@ function SearchResults({ query, filter: filterProp, onFilterChange, selectedColl
                                     <span className="artist-card-name">{artist.name}</span>
                                     <span className="playlist-card-subtitle search-card-meta artist-card-meta">
                                         <span>Исполнитель</span>
-                                        <span className="tag" title={getServiceName(artist.service)}>{badge}</span>
+                                        {artist.sources.map((source) => {
+                                            const badge = SERVICE_CODES[source] ?? source.toUpperCase();
+                                            return (
+                                                <span className="tag" title={getServiceName(source)}>{badge}</span>
+                                            );
+                                        })}
                                     </span>
                                 </button>
                             );

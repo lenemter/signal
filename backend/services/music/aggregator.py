@@ -382,7 +382,8 @@ class MusicAggregator:
         all_albums: list[AlbumDTO] = []
         all_playlists: list[PlaylistDTO] = []
         all_errors: list[ServiceErrorDTO] = []
-        best_ranks: dict[str, dict[Service, int]] = {}
+        best_track_ranks: dict[str, dict[Service, int]] = {}
+        best_artist_ranks: dict[str, dict[Service, int]] = {}
 
         # Record missing adapter errors
         for m in missing_services:
@@ -397,22 +398,30 @@ class MusicAggregator:
         for r in results:
             for rank, t in enumerate(r.tracks):
                 key = self._track_key(t)
-                svc_ranks = best_ranks.setdefault(key, {})
+                svc_ranks = best_track_ranks.setdefault(key, {})
                 if t.service not in svc_ranks or rank < svc_ranks[t.service]:
                     svc_ranks[t.service] = rank
+
+            for rank, a in enumerate(r.artists):
+                key = self._norm_text(a.name)
+                svc_ranks = best_artist_ranks.setdefault(key, {})
+                if a.service not in svc_ranks or rank < svc_ranks[a.service]:
+                    svc_ranks[a.service] = rank
+
             all_tracks.extend(r.tracks)
             all_artists.extend(r.artists)
             all_albums.extend(r.albums)
             all_playlists.extend(r.playlists)
             all_errors.extend(r.errors)
 
-        merged_tracks = self._rank_tracks(self._aggregate_tracks(all_tracks), query, best_ranks)
+        merged_tracks = self._rank_tracks(self._aggregate_tracks(all_tracks), query, best_track_ranks)
+        merged_artists = self._rank_artists(self._aggregate_artists(all_artists), query, best_artist_ranks)
         self._index_artists_from_results(all_artists, all_tracks)
 
         return SearchResultDTO(
             query=query,
             tracks=tuple(merged_tracks),
-            artists=tuple(all_artists),
+            artists=tuple(merged_artists),
             albums=tuple(all_albums),
             playlists=tuple(all_playlists),
             errors=tuple(all_errors),
@@ -494,6 +503,69 @@ class MusicAggregator:
                 source_keys=tuple(source_keys),
                 edited=primary.edited,
                 liked=primary.liked,
+            )
+            merged.append(updated)
+
+        return merged
+
+    def _rank_artists(
+        self,
+        artists: list[ArtistDTO],
+        query: str,
+        best_ranks: dict[str, dict[Service, int]],
+    ) -> list[ArtistDTO]:
+        """Rank merged artists by multi-service RRF position and text match to `query`."""
+        norm_q = self._norm_text(query)
+        q_tokens = norm_q.split()
+
+        def _score(artist: ArtistDTO) -> float:
+            norm_name = self._norm_text(artist.name)
+
+            if norm_q and norm_name == norm_q:
+                text_score = 3.0
+            elif norm_q and norm_name.startswith(norm_q):
+                text_score = 2.0
+            elif q_tokens and all(tok in norm_name for tok in q_tokens):
+                text_score = 1.2
+            elif q_tokens and any(tok in norm_name for tok in q_tokens):
+                text_score = 0.4
+            else:
+                text_score = 0.0
+
+            svc_ranks = best_ranks.get(self._norm_text(artist.name), {})
+            rrf = sum(1.0 / (5 + rank) for rank in svc_ranks.values())
+            # meta = (0.05 if artist.is_playable else 0.0) + (0.02 if artist.artwork_url else 0.0) + (0.01 if artist.duration_ms else 0.0)
+            meta = 0.02 if artist.artwork_url else 0.0
+            return text_score + rrf + meta
+
+        return sorted(artists, key=_score, reverse=True)
+
+    def _aggregate_artists(self, artists: list[ArtistDTO]) -> list[ArtistDTO]:
+        """Groups matching artists across services to combine `sources` tags (e.g. ['ЯМ', 'YT'])."""
+        by_key: dict[str, list[ArtistDTO]] = {}
+        for a in artists:
+            by_key.setdefault(self._norm_text(a.name), []).append(a)
+
+        merged: list[ArtistDTO] = []
+        for group in by_key.values():
+            primary = group[0]
+            sources: list[str] = []
+            source_keys: list[str] = []
+            for item in group:
+                code = SERVICE_CODE_MAP.get(item.service, str(item.service.value).upper()[:2])
+                if code not in sources:
+                    sources.append(code)
+                    source_keys.append(item.artist_key)
+
+            updated = ArtistDTO(
+                service=primary.service,
+                service_id=primary.service_id,
+                name=primary.name,
+                genres=primary.genres,
+                artwork_url=primary.artwork_url,
+                external_url=primary.external_url,
+                sources=tuple(sources),
+                source_keys=tuple(source_keys),
             )
             merged.append(updated)
 

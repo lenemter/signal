@@ -224,6 +224,8 @@ async def search_music(
             cover=str(a.artwork_url) if a.artwork_url else None,
             artwork_url=str(a.artwork_url) if a.artwork_url else None,
             external_url=str(a.external_url) if a.external_url else None,
+            sources=list(a.sources),
+            source_keys=list(a.source_keys),
         )
         for a in agg_result.artists
     ]

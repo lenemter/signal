@@ -79,6 +79,8 @@ class ArtistRead(BaseModel):
     cover: str | None = None
     artwork_url: str | None = None
     external_url: str | None = None
+    sources: list[str] = []
+    source_keys: list[str] = []
 
 
 class ArtistSourceRead(BaseModel):
