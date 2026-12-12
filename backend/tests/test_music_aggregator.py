@@ -70,7 +70,8 @@ class DummyMockAdapter(BaseMusicAdapter):
 def mock_aggregator():
     agg = MusicAggregator()
     agg._adapters.clear()
-    agg.register_adapter(DummyMockAdapter())
+    adapter = DummyMockAdapter()
+    agg._adapters[adapter.service] = adapter
     return agg
 
 

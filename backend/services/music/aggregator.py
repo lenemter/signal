@@ -128,11 +128,6 @@ class MusicAggregator:
         except Exception as e:  # noqa: BLE001
             log.warning("Could not initialize YouTube adapter: %s", e)
 
-    def register_adapter(self, adapter: BaseMusicAdapter) -> None:
-        """Register an adapter for a service dynamically."""
-        self._adapters[adapter.service] = adapter
-        log.info("Registered adapter for %s", adapter.service)
-
     def get_adapter(self, service: Service) -> BaseMusicAdapter | None:
         return self._adapters.get(service)
 

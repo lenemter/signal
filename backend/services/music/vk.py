@@ -17,13 +17,10 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, ClassVar
 
-from curl_cffi import requests as curl_requests
 from curl_cffi.requests.exceptions import RequestException, Timeout
 from vkpymusic import Service as VkService
-from vkpymusic.utils import download_m3u8_as_mp3_pyav
 from vkpymusic.vk_api import VkApiException
 
 from .base import AdapterError, BaseMusicAdapter
@@ -259,38 +256,6 @@ class VkMusicAdapter(BaseMusicAdapter):
     def get_track(self, service_id: str) -> TrackDTO | None:
         song = self._fetch_song(service_id)
         return _to_track(song, with_url=True) if song is not None else None
-
-    def save_mp3(self, service_id: str, directory: str | Path = "music_cache", *,
-                 overwrite: bool = False) -> Path | None:
-        song = self._fetch_song(service_id)
-        if song is None:
-            return None
-        url = _none_if_empty(song.url)
-        if not url:
-            raise AdapterError(ErrorKind.UNAVAILABLE, f"У трека {service_id} нет ссылки на аудио")
-
-        path = Path(directory) / f"{service_id.strip()}.mp3"
-        if path.exists() and not overwrite:
-            return path
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-        try:
-            with _translate_errors():
-                if ".m3u8" in url:
-                    download_m3u8_as_mp3_pyav(url, str(path))
-                else:
-                    resp = curl_requests.get(url, timeout=60)
-                    if resp.status_code != 200:
-                        raise AdapterError(ErrorKind.UNAVAILABLE,
-                                           f"Скачивание {service_id}: HTTP {resp.status_code}", resp.status_code)
-                    path.write_bytes(resp.content)
-        except RuntimeError as e:  # так vkpymusic сообщает о сбое сборки или конвертации HLS
-            path.unlink(missing_ok=True)
-            raise AdapterError(ErrorKind.UNKNOWN, f"Не удалось скачать {service_id}: {e}") from e
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return path
 
     def get_artist(self, service_id: str) -> ArtistDTO | None:
         raise AdapterError(ErrorKind.NOT_SUPPORTED, "VK не предоставляет данных об артистах")

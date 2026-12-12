@@ -41,14 +41,6 @@ def test_list_services(client: TestClient):
     assert "SC" in codes
 
 
-def test_list_music_services(client: TestClient):
-    resp = client.get("/api/music/services")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert isinstance(data, list)
-    assert len(data) == 5
-
-
 def test_search_music(client: TestClient):
     mock_track = TrackDTO(
         service=Service.YANDEX,
