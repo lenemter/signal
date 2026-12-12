@@ -13,8 +13,10 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any, ClassVar
 
@@ -260,12 +262,48 @@ def _to_playlist(item: dict[str, Any] | None, *, tracks: tuple[TrackDTO, ...] | 
     )
 
 
+_AUDIO_URL_CACHE_TTL = 7200.0   # 2 hours (googlevideo URLs live ~6h)
+_TRACK_META_CACHE_TTL = 3600.0  # 1 hour
+_CACHE_MAX_SIZE = 500
+_cache_lock = threading.Lock()
+_AUDIO_URL_CACHE: dict[str, tuple[float, str]] = {}
+_YDL_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="yt-dlp")
+
+
+def _cache_get(cache: dict[str, tuple[float, Any]], key: str) -> Any | None:
+    now = time.monotonic()
+    with _cache_lock:
+        entry = cache.get(key)
+        if entry is None:
+            return None
+        expires_at, value = entry
+        if expires_at <= now:
+            cache.pop(key, None)
+            return None
+        return value
+
+
+def _cache_set(cache: dict[str, tuple[float, Any]], key: str, value: Any, ttl: float) -> None:
+    now = time.monotonic()
+    with _cache_lock:
+        if len(cache) >= _CACHE_MAX_SIZE:
+            expired = [k for k, (exp, _) in cache.items() if exp <= now]
+            for k in expired:
+                cache.pop(k, None)
+            if len(cache) >= _CACHE_MAX_SIZE:
+                oldest = next(iter(cache), None)
+                if oldest is not None:
+                    cache.pop(oldest, None)
+        cache[key] = (now + ttl, value)
+
+
 class _QuietLogger:
 
     def _log(self, msg: str) -> None:
         log.debug("yt-dlp: %s", _ANSI_RE.sub("", msg))
 
     debug = info = warning = error = _log
+
 
 def _resolve_audio_url(video_id: str, ydl_opts: dict[str, Any] | None) -> str | None:
     try:
@@ -275,8 +313,16 @@ def _resolve_audio_url(video_id: str, ydl_opts: dict[str, Any] | None) -> str | 
         log.info("yt-dlp не установлен: direct_audio_url не будет заполнен")
         return None
     opts: dict[str, Any] = {
-        "quiet": True, "no_warnings": True, "no_color": True, "skip_download": True,
-        "noplaylist": True, "format": "bestaudio/best", "socket_timeout": 15,
+        "quiet": True,
+        "no_warnings": True,
+        "no_color": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "ignoreconfig": True,
+        "format": "bestaudio/best",
+        "socket_timeout": 8,
+        "retries": 1,
+        "extractor_retries": 1,
         "logger": _QuietLogger(),
         **(ydl_opts or {}),
     }
@@ -331,6 +377,7 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         self._playlist_limit = playlist_limit
         self._ydl_opts = ydl_opts
         self._data_api: YouTubeDataApi | None = None
+        self._track_meta_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     def search(self, query: str, types: frozenset[SearchType] = frozenset({SearchType.TRACK}),
                limit: int = 10, offset: int = 0) -> SearchResultDTO:
@@ -371,18 +418,44 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         vid = service_id.partition(":")[0].strip()
         if not _VIDEO_ID_RE.match(vid):
             raise AdapterError(ErrorKind.UNKNOWN, f"Некорректный id трека {service_id!r}, ожидается 11-символьный videoId")
-        try:
-            with _translate_errors():
-                data = self._yt.get_watch_playlist(videoId=vid, limit=1)
-        except AdapterError as e:
-            if e.kind is ErrorKind.UNAVAILABLE:
-                return None
-            raise
-        items = [t for t in (data or {}).get("tracks") or [] if isinstance(t, dict)]
-        item = next((t for t in items if t.get("videoId") == vid), None)
+
+        cached_item: dict[str, Any] | None = _cache_get(self._track_meta_cache, vid)
+        cached_url: str | None = (
+            _cache_get(_AUDIO_URL_CACHE, vid)
+            if self._resolve_audio_url and self._ydl_opts is None
+            else None
+        )
+
+        # Start yt-dlp resolution concurrently with get_watch_playlist when not cached
+        url_future: Future[str | None] | None = None
+        if self._resolve_audio_url and cached_url is None:
+            url_future = _YDL_EXECUTOR.submit(_resolve_audio_url, vid, self._ydl_opts)
+
+        item = cached_item
         if item is None:
-            return None
-        url = _resolve_audio_url(vid, self._ydl_opts) if self._resolve_audio_url else None
+            try:
+                with _translate_errors():
+                    data = self._yt.get_watch_playlist(videoId=vid, limit=1)
+            except AdapterError as e:
+                if url_future is not None:
+                    url_future.cancel()
+                if e.kind is ErrorKind.UNAVAILABLE:
+                    return None
+                raise
+            items = [t for t in (data or {}).get("tracks") or [] if isinstance(t, dict)]
+            item = next((t for t in items if t.get("videoId") == vid), None)
+            if item is None:
+                if url_future is not None:
+                    url_future.cancel()
+                return None
+            _cache_set(self._track_meta_cache, vid, item, _TRACK_META_CACHE_TTL)
+
+        url = cached_url
+        if url_future is not None:
+            url = url_future.result()
+            if url and self._ydl_opts is None:
+                _cache_set(_AUDIO_URL_CACHE, vid, url, _AUDIO_URL_CACHE_TTL)
+
         return _to_track(item, direct_audio_url=url)
 
     def get_artist(self, service_id: str) -> ArtistDTO | None:
