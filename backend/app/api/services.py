@@ -234,7 +234,7 @@ async def connect_service(
             from vkpymusic import Service as VkService
 
             def _validate_vk():
-                VkService(req.token, user_agent).get_songs_by_id(["1_1"])
+                VkService(user_agent, req.token).get_songs_by_id(["1_1"])
 
             await run_in_threadpool(_validate_vk)
             account_name = "VK Музыка"
@@ -244,8 +244,9 @@ async def connect_service(
             if isinstance(e, VkApiException) and e.error_code in (5, 17):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Недействительный токен VK: {e}",
+                    detail="Недействительный токен VK",
                 )
+            logger.warning("VK token validation encountered non-auth error: %s", e)
             account_name = "VK Музыка"
 
     acc = await _upsert_service_account(
