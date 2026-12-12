@@ -42,10 +42,6 @@ class LikeRequest(BaseModel):
     duration: int | None = None
 
 
-class LikeResponse(TrackRead):
-    synced: bool = True
-
-
 class AlbumRead(BaseModel):
     id: int
     service: str

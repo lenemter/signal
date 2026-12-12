@@ -56,7 +56,6 @@ from app.schemas.music import (
     ArtistRead,
     ArtistSourceRead,
     LikeRequest,
-    LikeResponse,
     MusicSearchResponse,
     MyFavoritesResponse,
     MyPlaylistsResponse,
@@ -681,14 +680,14 @@ async def get_my_liked(
     return merged_tracks[offset : offset + limit]
 
 
-@router.put("/tracks/{service}/{service_id}/like", response_model=LikeResponse)
+@router.put("/tracks/{service}/{service_id}/like", response_model=TrackRead)
 async def like_track(
     service: ServiceName,
     service_id: ServiceId,
     current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     body: LikeRequest | None = None,
-) -> LikeResponse:
+) -> TrackRead:
     """Like a track: saves to user's favorites in database and syncs with external service if connected."""
     assert current_user.id is not None
     stmt = select(UserLike).where(
@@ -763,8 +762,6 @@ async def like_track(
         await invalidate_wave_cache(db, current_user.id)
         await db.commit()
 
-    synced = service == Service.LOCAL
-
     if t_dto is None and isinstance(user_adapter, LocalFilesAdapter):
         t_dto = await aggregator.get_track(service, service_id, adapter=user_adapter)
 
@@ -774,7 +771,7 @@ async def like_track(
         str(t_dto.direct_audio_url) if t_dto and t_dto.direct_audio_url else None
     )
 
-    return LikeResponse(
+    return TrackRead(
         id=numeric_id,
         track_key=f"{service}:{service_id}",
         service=service,
@@ -790,20 +787,19 @@ async def like_track(
         source=source_code,
         is_playable=True,
         liked=True,
-        synced=synced,
         direct_audio_url=stream_url,
         stream_url=stream_url,
         external_url=None,
     )
 
 
-@router.delete("/tracks/{service}/{service_id}/like", response_model=LikeResponse)
+@router.delete("/tracks/{service}/{service_id}/like", response_model=TrackRead)
 async def unlike_track(
     service: ServiceName,
     service_id: ServiceId,
     current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> LikeResponse:
+) -> TrackRead:
     """Unlike a track: removes from user's favorites in database and syncs with external service if connected."""
     assert current_user.id is not None
     stmt = select(UserLike).where(
@@ -853,12 +849,10 @@ async def unlike_track(
     await invalidate_wave_cache(db, current_user.id)
     await db.commit()
 
-    synced = service == Service.LOCAL
-
     source_code = get_source_code(service)
     numeric_id = stable_numeric_id(f"{service}:{service_id}")
 
-    return LikeResponse(
+    return TrackRead(
         id=numeric_id,
         track_key=f"{service}:{service_id}",
         service=service,
@@ -874,7 +868,6 @@ async def unlike_track(
         source=source_code,
         is_playable=True,
         liked=False,
-        synced=synced,
         external_url=None,
     )
 

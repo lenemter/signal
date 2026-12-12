@@ -126,8 +126,8 @@ export async function setTrackLiked(track: Track, liked: boolean) {
         if (liked) {
             await sendLike(track);
         } else {
-            const result = await unlikeTrack(track.service, track.serviceId);
-            if (!result.synced) {
+            await unlikeTrack(track.service, track.serviceId);
+            if (track.service !== "local") {
                 const current = store.get();
                 const hidden = new Set(current.hiddenKeys);
                 hidden.add(key);

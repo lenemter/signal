@@ -571,13 +571,11 @@ export async function removeUpload(id: number): Promise<void> {
 
 // ================= LIKES =================
 
-export type LikeResult = TrackRead & { synced: boolean }
-
 export async function fetchLikedPage(offset: number, limit: number): Promise<TrackRead[]> {
     return requestJson(`/api/music/me/liked?offset=${offset}&limit=${limit}`);
 }
 
-export async function likeTrack(service: string, serviceId: string, info: { title?: string, artist?: string, cover?: string, duration?: number }): Promise<LikeResult> {
+export async function likeTrack(service: string, serviceId: string, info: { title?: string, artist?: string, cover?: string, duration?: number }): Promise<TrackRead> {
     return requestJson(`/api/music/tracks/${service}/${encodeURIComponent(serviceId)}/like`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -585,7 +583,7 @@ export async function likeTrack(service: string, serviceId: string, info: { titl
     });
 }
 
-export async function unlikeTrack(service: string, serviceId: string): Promise<LikeResult> {
+export async function unlikeTrack(service: string, serviceId: string): Promise<TrackRead> {
     return requestJson(`/api/music/tracks/${service}/${encodeURIComponent(serviceId)}/like`, { method: "DELETE" });
 }
 

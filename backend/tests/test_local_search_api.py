@@ -94,7 +94,6 @@ def test_search_marks_liked_upload(client: TestClient):
     like_data = like.json()
     assert like_data["title"] == "Любимая песня"
     assert like_data["source"] == "ФАЙЛ"
-    assert like_data["synced"] is True
     assert "sig=" in like_data["direct_audio_url"]
 
     track = search_local(client, "любимая", headers)["tracks"][0]
@@ -110,7 +109,6 @@ def test_search_marks_liked_upload(client: TestClient):
     unlike = client.delete(f"/api/music/tracks/local/{upload['id']}/like", headers=headers)
     assert unlike.status_code == 200
     assert unlike.json()["liked"] is False
-    assert unlike.json()["synced"] is True
 
 
 def test_local_track_playback_and_stream_use_adapter(client: TestClient):
