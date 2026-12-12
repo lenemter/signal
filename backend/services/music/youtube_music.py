@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar
 
-from ytmusicapi import LikeStatus, OAuthCredentials, YTMusic
+from ytmusicapi import OAuthCredentials, YTMusic
 from ytmusicapi.exceptions import YTMusicError
 
 from .base import AdapterError, BaseMusicAdapter
@@ -586,20 +586,6 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 known_total=known_total,
                 max_items=max_items,
             )
-
-    def set_track_like(
-        self,
-        service_id: str,
-        liked: bool,
-    ) -> bool:
-        with _translate_errors():
-            try:
-                rating = LikeStatus.LIKE if liked else LikeStatus.INDIFFERENT
-                self._yt.rate_song(service_id, rating=rating)
-                return True
-            except Exception as e:  # noqa: BLE001
-                log.warning("Failed to sync YouTube like: %s", e)
-                return False
 
     def get_similar_tracks(
         self,

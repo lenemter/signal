@@ -312,27 +312,6 @@ def test_get_user_playlists_raises_adapter_error(adapter, vk):
     assert exc.value.kind is ErrorKind.UNAVAILABLE
 
 
-# ---------- лайки ----------
-
-def test_set_track_like_add_and_delete(adapter):
-    with patch("vkpymusic.vk_api.make_request") as make_request, \
-            patch("vkpymusic.vk_api.VkApiRequestBuilder") as builder:
-        assert adapter.set_track_like("222_111", True) is True
-        assert builder.build_from_base_request.call_args.kwargs["url"] == "audio.add"
-        assert adapter.set_track_like("222_111", False) is True
-        assert builder.build_from_base_request.call_args.kwargs["url"] == "audio.delete"
-        assert make_request.call_count == 2
-
-
-def test_set_track_like_invalid_id(adapter):
-    assert adapter.set_track_like("garbage", True) is False
-
-
-def test_set_track_like_failure_returns_false(adapter):
-    with patch("vkpymusic.vk_api.make_request", side_effect=RuntimeError("x")):
-        assert adapter.set_track_like("222_111", True) is False
-
-
 def test_search_albums(adapter, vk):
     vk.search_albums_by_text.return_value = [make_playlist(title="VK Album")]
     result = adapter.search("album", types=frozenset({SearchType.ALBUM}), limit=5)

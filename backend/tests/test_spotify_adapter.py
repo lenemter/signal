@@ -474,8 +474,6 @@ def test_spotify_adapter_rejects_malicious_service_ids():
         assert adapter.get_artist_profile(bad_id) is None
         assert adapter.get_album(bad_id) is None
         assert adapter.get_playlist(bad_id) is None
-        with pytest.raises(AdapterError):
-            adapter.set_track_like(bad_id, True)
 
     client.request.assert_not_called()
 

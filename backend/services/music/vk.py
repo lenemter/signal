@@ -392,31 +392,6 @@ class VkMusicAdapter(BaseMusicAdapter):
             songs = self._vk.get_songs_by_userid(owner_id, count=limit) or []
             return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None]
 
-    def set_track_like(
-        self,
-        service_id: str,
-        liked: bool,
-    ) -> bool:
-        try:
-            from vkpymusic.vk_api import VkApiRequestBuilder, make_request
-            parts = service_id.split("_")
-            if len(parts) < 2:
-                return False
-            owner_id = int(parts[0])
-            audio_id = int(parts[1])
-            method = "audio.add" if liked else "audio.delete"
-            req = VkApiRequestBuilder.build_from_base_request(
-                method="get",
-                url=method,
-                params={"audio_id": audio_id, "owner_id": owner_id},
-            )
-            self._vk.fill_user_agent_and_token(req)
-            make_request(req)
-            return True
-        except Exception as e:  # noqa: BLE001
-            log.warning("Failed to sync VK like: %s", e)
-            return False
-
     def get_similar_tracks(
         self,
         service_id: str,

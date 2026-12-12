@@ -756,14 +756,6 @@ class SpotifyAdapter(BaseMusicAdapter):
             offset += len(items)
         return result[:limit]
 
-    def set_track_like(self, service_id: str, liked: bool) -> bool:
-        sid = _validate_spotify_id(service_id)
-        if sid is None:
-            raise AdapterError(ErrorKind.UNKNOWN, "Некорректный идентификатор трека Spotify", status_code=400)
-        method = "PUT" if liked else "DELETE"
-        self._request(method, "/me/tracks", json_body={"ids": [sid]})
-        return True
-
     def _get_track_info(self, service_id: str) -> tuple[str, tuple[tuple[str, str], ...]] | None:
         sid = _validate_spotify_id(service_id)
         if sid is None:

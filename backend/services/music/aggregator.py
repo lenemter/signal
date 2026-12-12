@@ -308,22 +308,6 @@ class MusicAggregator:
             return []
         return await asyncio.to_thread(adapter.get_user_favorites, account_id=account_id, limit=limit)
 
-    async def set_track_like(
-        self,
-        service: Service,
-        service_id: str,
-        liked: bool,
-        token: str | None = None,
-        extra_data: str | None = None,
-        account_id: str | None = None,
-        adapter: BaseMusicAdapter | None = None,
-    ) -> bool:
-        """Sync like / unlike state with external service. Returns True if sync succeeded."""
-        adapter = adapter or self.create_user_adapter(service, token=token, extra_data=extra_data)
-        if not adapter:
-            return False
-        return await asyncio.to_thread(adapter.set_track_like, service_id, liked)
-
     async def search(
         self,
         query: str,

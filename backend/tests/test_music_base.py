@@ -36,7 +36,6 @@ def test_optional_methods_have_safe_defaults():
     assert adapter.get_album("1") is None
     assert adapter.get_user_playlists() == []
     assert adapter.get_user_favorites() == []
-    assert adapter.set_track_like("1", True) is False
     assert MinimalAdapter.create_from_credentials(token="t") is None
     assert MinimalAdapter.official is True
 

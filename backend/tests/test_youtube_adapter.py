@@ -1,7 +1,6 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ytmusicapi import LikeStatus
 from ytmusicapi.exceptions import YTMusicError
 
 from services.music.base import AdapterError
@@ -347,18 +346,6 @@ def test_get_user_favorites_raises_adapter_error(adapter, yt):
     with pytest.raises(AdapterError) as exc:
         adapter.get_user_favorites()
     assert exc.value.kind is ErrorKind.AUTH_FAILED
-
-
-def test_set_track_like(adapter, yt):
-    assert adapter.set_track_like(VIDEO_ID, True) is True
-    yt.rate_song.assert_called_with(VIDEO_ID, rating=LikeStatus.LIKE)
-    assert adapter.set_track_like(VIDEO_ID, False) is True
-    yt.rate_song.assert_called_with(VIDEO_ID, rating=LikeStatus.INDIFFERENT)
-
-
-def test_set_track_like_failure(adapter, yt):
-    yt.rate_song.side_effect = RuntimeError("boom")
-    assert adapter.set_track_like(VIDEO_ID, True) is False
 
 
 # ---------- выбор аудио-ссылки через yt-dlp ----------
