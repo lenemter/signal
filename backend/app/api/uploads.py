@@ -78,19 +78,22 @@ async def _save_upload_file_streamed(
 ) -> int:
     """Stream an UploadFile to disk in chunks while enforcing a hard size limit."""
     total_bytes = 0
+    f = await asyncio.to_thread(dest_path.open, "wb")
     try:
-        with open(dest_path, "wb") as f:
-            while chunk := await upload_file.read(UPLOAD_CHUNK_SIZE):
-                total_bytes += len(chunk)
-                if total_bytes > max_bytes:
-                    raise HTTPException(
-                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                        detail=too_large_detail,
-                    )
-                await asyncio.to_thread(f.write, chunk)
+        while chunk := await upload_file.read(UPLOAD_CHUNK_SIZE):
+            total_bytes += len(chunk)
+            if total_bytes > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail=too_large_detail,
+                )
+            await asyncio.to_thread(f.write, chunk)
     except Exception:
+        await asyncio.to_thread(f.close)
         _remove_file_if_exists(dest_path)
         raise
+    else:
+        await asyncio.to_thread(f.close)
     return total_bytes
 
 
