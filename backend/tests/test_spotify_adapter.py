@@ -443,3 +443,19 @@ def test_get_track_endpoint_maps_adapter_rate_limit_to_429(client: TestClient, m
     resp = client.get("/api/music/tracks/spotify/some_id")
     assert resp.status_code == 429
     assert "лимит" in resp.json()["detail"].lower()
+
+
+def test_spotify_adapter_rejects_malicious_service_ids():
+    client = MagicMock(spec=httpx.Client)
+    adapter = SpotifyAdapter(token="tok123", client=client)
+
+    for bad_id in ("../me", "tr1?market=US", "a/b", "id#frag", ""):
+        assert adapter.get_track(bad_id) is None
+        assert adapter.get_artist(bad_id) is None
+        assert adapter.get_artist_profile(bad_id) is None
+        assert adapter.get_album(bad_id) is None
+        assert adapter.get_playlist(bad_id) is None
+        with pytest.raises(AdapterError):
+            adapter.set_track_like(bad_id, True)
+
+    client.request.assert_not_called()

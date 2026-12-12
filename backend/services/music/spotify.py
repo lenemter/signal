@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any, ClassVar
@@ -27,6 +28,15 @@ log = logging.getLogger(__name__)
 
 _API_BASE = "https://api.spotify.com/v1"
 _TOKEN_URL = "https://accounts.spotify.com/api/token"
+_SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_spotify_id(service_id: str) -> str | None:
+    """Validate that a Spotify resource ID is safe to interpolate into an API URL path."""
+    sid = service_id.strip()
+    if not _SPOTIFY_ID_RE.fullmatch(sid):
+        return None
+    return sid
 _ALBUM_CACHE_TTL = 600.0
 _ARTIST_PROFILE_CACHE_TTL = 1800.0
 _RECOMMENDATION_CACHE_TTL = 900.0
@@ -465,24 +475,33 @@ class SpotifyAdapter(BaseMusicAdapter):
         )
 
     def get_track(self, service_id: str) -> TrackDTO | None:
-        cached = _ttl_cache_get(_TRACK_CACHE, service_id, _RECOMMENDATION_CACHE_TTL)
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
+        cached = _ttl_cache_get(_TRACK_CACHE, sid, _RECOMMENDATION_CACHE_TTL)
         if cached is not None:
             return cached
-        data = self._request("GET", f"/tracks/{service_id}", allow_404=True)
+        data = self._request("GET", f"/tracks/{sid}", allow_404=True)
         track = _to_track(data)
         if track is not None:
-            _ttl_cache_set(_TRACK_CACHE, service_id, track)
+            _ttl_cache_set(_TRACK_CACHE, sid, track)
         return track
 
     def get_artist(self, service_id: str) -> ArtistDTO | None:
-        data = self._request("GET", f"/artists/{service_id}", allow_404=True)
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
+        data = self._request("GET", f"/artists/{sid}", allow_404=True)
         return _to_artist(data)
 
     def get_artist_profile(self, service_id: str) -> ArtistProfileDTO | None:
-        cached = _ttl_cache_get(_ARTIST_PROFILE_CACHE, service_id, _ARTIST_PROFILE_CACHE_TTL)
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
+        cached = _ttl_cache_get(_ARTIST_PROFILE_CACHE, sid, _ARTIST_PROFILE_CACHE_TTL)
         if cached is not None:
             return cached
-        data = self._request("GET", f"/artists/{service_id}", allow_404=True)
+        data = self._request("GET", f"/artists/{sid}", allow_404=True)
         artist_dto = _to_artist(data)
         if artist_dto is None or not data:
             return None
@@ -493,7 +512,7 @@ class SpotifyAdapter(BaseMusicAdapter):
             try:
                 alb_data = self._request(
                     "GET",
-                    f"/artists/{service_id}/albums",
+                    f"/artists/{sid}/albums",
                     params={"include_groups": "album,single", "limit": 10, "offset": page_offset},
                     allow_404=True,
                 ) or {}
@@ -554,16 +573,19 @@ class SpotifyAdapter(BaseMusicAdapter):
         return raw_items
 
     def get_album(self, service_id: str) -> AlbumDTO | None:
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
         now = time.monotonic()
-        cached = _ALBUM_CACHE.get(service_id)
+        cached = _ALBUM_CACHE.get(sid)
         if cached and (now - cached[0]) < _ALBUM_CACHE_TTL:
             return cached[1]
-        data = self._request("GET", f"/albums/{service_id}", allow_404=True)
+        data = self._request("GET", f"/albums/{sid}", allow_404=True)
         if not data:
             return None
         raw_items = self._paginate_tracks(
             data.get("tracks") or {},
-            f"/albums/{service_id}/tracks",
+            f"/albums/{sid}/tracks",
             page_limit=50,
         )
         tracks = tuple(dt for item in raw_items if (dt := _to_track(item, album_override=data)))
@@ -571,7 +593,7 @@ class SpotifyAdapter(BaseMusicAdapter):
         if album:
             if len(_ALBUM_CACHE) > 200:
                 _ALBUM_CACHE.clear()
-            _ALBUM_CACHE[service_id] = (now, album)
+            _ALBUM_CACHE[sid] = (now, album)
         return album
 
     def get_playlist(self, service_id: str) -> PlaylistDTO | None:
@@ -600,18 +622,22 @@ class SpotifyAdapter(BaseMusicAdapter):
                 tracks=alb.tracks,
             )
 
-        data = self._request("GET", f"/playlists/{service_id}", allow_404=True)
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
+
+        data = self._request("GET", f"/playlists/{sid}", allow_404=True)
         if not data:
             return None
 
         snapshot_id = str(data.get("snapshot_id") or "")
-        cached_pl = _PLAYLIST_SNAPSHOT_CACHE.get(service_id)
+        cached_pl = _PLAYLIST_SNAPSHOT_CACHE.get(sid)
         if snapshot_id and cached_pl and cached_pl[0] == snapshot_id:
             return cached_pl[1]
 
         raw_items = self._paginate_tracks(
             data.get("tracks") or {},
-            f"/playlists/{service_id}/tracks",
+            f"/playlists/{sid}/tracks",
             page_limit=100,
         )
 
@@ -731,18 +757,24 @@ class SpotifyAdapter(BaseMusicAdapter):
         return result[:limit]
 
     def set_track_like(self, service_id: str, liked: bool) -> bool:
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            raise AdapterError(ErrorKind.UNKNOWN, "Некорректный идентификатор трека Spotify", status_code=400)
         method = "PUT" if liked else "DELETE"
-        self._request(method, "/me/tracks", json_body={"ids": [service_id]})
+        self._request(method, "/me/tracks", json_body={"ids": [sid]})
         return True
 
     def _get_track_info(self, service_id: str) -> tuple[str, tuple[tuple[str, str], ...]] | None:
-        cached = _ttl_cache_get(_TRACK_ARTISTS_CACHE, service_id, _RECOMMENDATION_CACHE_TTL)
+        sid = _validate_spotify_id(service_id)
+        if sid is None:
+            return None
+        cached = _ttl_cache_get(_TRACK_ARTISTS_CACHE, sid, _RECOMMENDATION_CACHE_TTL)
         if cached is not None:
             return cached
         try:
-            track_data = self._request("GET", f"/tracks/{service_id}") or {}
+            track_data = self._request("GET", f"/tracks/{sid}") or {}
         except AdapterError as exc:
-            log.warning("Spotify track lookup failed for %s: %s", service_id, exc)
+            log.warning("Spotify track lookup failed for %s: %s", sid, exc)
             return None
         title = str(track_data.get("name") or "")
         artists = tuple(
@@ -751,34 +783,40 @@ class SpotifyAdapter(BaseMusicAdapter):
             if isinstance(a, dict) and a.get("id")
         )
         info = (title, artists)
-        _ttl_cache_set(_TRACK_ARTISTS_CACHE, service_id, info)
+        _ttl_cache_set(_TRACK_ARTISTS_CACHE, sid, info)
         return info
 
     def _get_artist_top_tracks(self, artist_id: str) -> list[TrackDTO]:
-        cached = _ttl_cache_get(_ARTIST_TOP_TRACKS_CACHE, artist_id, _RECOMMENDATION_CACHE_TTL)
+        aid = _validate_spotify_id(artist_id)
+        if aid is None:
+            return []
+        cached = _ttl_cache_get(_ARTIST_TOP_TRACKS_CACHE, aid, _RECOMMENDATION_CACHE_TTL)
         if cached is not None:
             return list(cached)
         try:
-            top_data = self._request("GET", f"/artists/{artist_id}/top-tracks", params={"market": "from_token"}) or {}
+            top_data = self._request("GET", f"/artists/{aid}/top-tracks", params={"market": "from_token"}) or {}
         except AdapterError as exc:
-            log.debug("Spotify artist top-tracks failed for %s: %s", artist_id, exc)
-            _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, artist_id, [])
+            log.debug("Spotify artist top-tracks failed for %s: %s", aid, exc)
+            _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, aid, [])
             return []
         tracks = [dt for item in (top_data.get("tracks") or []) if (dt := _to_track(item)) is not None]
-        _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, artist_id, tracks)
+        _ttl_cache_set(_ARTIST_TOP_TRACKS_CACHE, aid, tracks)
         return list(tracks)
 
     def _get_artist_genres(self, artist_id: str) -> tuple[str, ...]:
-        cached = _ttl_cache_get(_ARTIST_GENRES_CACHE, artist_id, _RECOMMENDATION_CACHE_TTL)
+        aid = _validate_spotify_id(artist_id)
+        if aid is None:
+            return ()
+        cached = _ttl_cache_get(_ARTIST_GENRES_CACHE, aid, _RECOMMENDATION_CACHE_TTL)
         if cached is not None:
             return cached
         try:
-            data = self._request("GET", f"/artists/{artist_id}", allow_404=True) or {}
+            data = self._request("GET", f"/artists/{aid}", allow_404=True) or {}
         except AdapterError as exc:
-            log.debug("Spotify artist lookup failed for %s: %s", artist_id, exc)
+            log.debug("Spotify artist lookup failed for %s: %s", aid, exc)
             return ()
         genres = tuple(str(g).strip() for g in (data.get("genres") or []) if g and str(g).strip())
-        _ttl_cache_set(_ARTIST_GENRES_CACHE, artist_id, genres)
+        _ttl_cache_set(_ARTIST_GENRES_CACHE, aid, genres)
         return genres
 
     def _search_tracks_by_genre(self, genre: str, *, limit: int = 10) -> list[TrackDTO]:
@@ -831,18 +869,21 @@ class SpotifyAdapter(BaseMusicAdapter):
         return list(tracks)[:limit]
 
     def _get_artist_album_tracks(self, artist_id: str, *, limit: int = 12) -> list[TrackDTO]:
-        cached = _ttl_cache_get(_ARTIST_ALBUMS_TRACKS_CACHE, artist_id, _RECOMMENDATION_CACHE_TTL)
+        aid = _validate_spotify_id(artist_id)
+        if aid is None:
+            return []
+        cached = _ttl_cache_get(_ARTIST_ALBUMS_TRACKS_CACHE, aid, _RECOMMENDATION_CACHE_TTL)
         if cached is not None:
             return list(cached)[:limit]
         try:
             data = self._request(
                 "GET",
-                f"/artists/{artist_id}/albums",
+                f"/artists/{aid}/albums",
                 params={"include_groups": "appears_on,album,single", "limit": 6},
                 allow_404=True,
             ) or {}
         except AdapterError as exc:
-            log.debug("Spotify artist albums failed for %s: %s", artist_id, exc)
+            log.debug("Spotify artist albums failed for %s: %s", aid, exc)
             return []
 
         raw_albums = [a for a in (data.get("items") or []) if isinstance(a, dict) and a.get("id")]
@@ -855,7 +896,9 @@ class SpotifyAdapter(BaseMusicAdapter):
 
         tracks: list[TrackDTO] = []
         for alb in raw_albums[:2]:
-            alb_id = str(alb["id"])
+            alb_id = _validate_spotify_id(str(alb["id"]))
+            if alb_id is None:
+                continue
             try:
                 tr_data = self._request(
                     "GET",
