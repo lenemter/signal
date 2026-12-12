@@ -133,16 +133,8 @@ class MusicAggregator:
         self._adapters[adapter.service] = adapter
         log.info("Registered adapter for %s", adapter.service)
 
-    def unregister_adapter(self, service: Service) -> None:
-        """Unregister an adapter for a service."""
-        if service in self._adapters:
-            del self._adapters[service]
-
     def get_adapter(self, service: Service) -> BaseMusicAdapter | None:
         return self._adapters.get(service)
-
-    def is_service_online(self, service: Service) -> bool:
-        return self.get_adapter(service) is not None
 
     def get_services_status(self, enabled_services: set[str] | None = None) -> list[dict[str, Any]]:
         """Returns the list of supported services and their availability status matching frontend `Service[]`."""
@@ -534,7 +526,6 @@ class MusicAggregator:
 
             svc_ranks = best_ranks.get(self._norm_text(artist.name), {})
             rrf = sum(1.0 / (5 + rank) for rank in svc_ranks.values())
-            # meta = (0.05 if artist.is_playable else 0.0) + (0.02 if artist.artwork_url else 0.0) + (0.01 if artist.duration_ms else 0.0)
             meta = 0.02 if artist.artwork_url else 0.0
             return text_score + rrf + meta
 

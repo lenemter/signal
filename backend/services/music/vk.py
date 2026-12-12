@@ -174,18 +174,6 @@ class VkMusicAdapter(BaseMusicAdapter):
         self._setup(VkService(user_agent, token), validate_token=validate_token,
                     min_interval=min_interval, playlist_limit=playlist_limit)
 
-    @classmethod
-    def from_config(cls, filename: str = "config_vk.ini", *, validate_token: bool = False,
-                    min_interval: float = 0.35, playlist_limit: int | None = 200) -> VkMusicAdapter:
-        """Создаёт адаптер из конфига, сохранённого TokenReceiver.save_to_config()."""
-        vk = VkService.parse_config(filename)
-        if vk is None:
-            raise AdapterError(ErrorKind.AUTH_FAILED, f"Конфиг VK {filename!r} не найден или повреждён")
-        self = cls.__new__(cls)
-        self._setup(vk, validate_token=validate_token, min_interval=min_interval,
-                    playlist_limit=playlist_limit)
-        return self
-
     def _setup(self, vk: VkService, *, validate_token: bool, min_interval: float,
                playlist_limit: int | None) -> None:
         self._vk = vk
