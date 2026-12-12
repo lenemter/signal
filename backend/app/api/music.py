@@ -1756,11 +1756,12 @@ async def _sync_user_service_albums(
             sync_row.synced_at = now_dt
             db.add(sync_row)
 
+        srv_value = acc.service.value
         try:
             await db.commit()
         except IntegrityError:
             await db.rollback()
-            logger.warning("Concurrent album sync conflict for user=%s service=%s", user_id, acc.service.value)
+            logger.warning("Concurrent album sync conflict for user=%s service=%s", user_id, srv_value)
 
 
 @router.get("/me/albums", response_model=list[AlbumRead])
