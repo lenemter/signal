@@ -195,3 +195,19 @@ def test_token_refresh_with_access_token_fails(client: TestClient):
         json={"refresh_token": access_token},
     )
     assert refresh_res.status_code == 401
+
+
+def test_register_password_exceeding_bcrypt_72_bytes_fails(client: TestClient):
+    # 73 ASCII bytes
+    resp_ascii = client.post(
+        "/api/auth/register",
+        json={"email": "longascii@example.com", "password": "a" * 73},
+    )
+    assert resp_ascii.status_code == 422
+
+    # 40 Cyrillic chars = 80 UTF-8 bytes (> 72 bytes even though <= 72 chars)
+    resp_utf8 = client.post(
+        "/api/auth/register",
+        json={"email": "longutf8@example.com", "password": "я" * 40},
+    )
+    assert resp_utf8.status_code == 422
