@@ -22,7 +22,3 @@ class TrackEditRequest(BaseModel):
     title: str | None = None
     name: str | None = None
     artist: str | None = None
-
-
-class CoverUpdateRequest(BaseModel):
-    cover: str | None = None

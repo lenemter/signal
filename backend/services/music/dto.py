@@ -13,12 +13,10 @@ def stable_numeric_id(key: str) -> int:
 
 
 class PlaybackKind(str, Enum):
-    YOUTUBE_IFRAME = "youtube_iframe"        # ref: videoId
-    SOUNDCLOUD_WIDGET = "soundcloud_widget"  # ref: permalink_url
-    SPOTIFY_SDK = "spotify_sdk"              # ref: spotify:track:... or uri
-    YANDEX_IFRAME = "yandex_iframe"          # ref: "{track_id}/{album_id}"
-    AUDIO_STREAM = "audio_stream"            # direct audio or streaming endpoint
-    DIRECT_URL = "direct_url"                # direct web url to mp3/audio
+    YOUTUBE_IFRAME = "youtube_iframe"  # ref: videoId
+    SPOTIFY_SDK = "spotify_sdk"        # ref: spotify:track:... or uri
+    YANDEX_IFRAME = "yandex_iframe"    # ref: "{track_id}/{album_id}"
+    DIRECT_URL = "direct_url"          # direct web url to mp3/audio
 
 
 class Service(StrEnum):

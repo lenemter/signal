@@ -34,11 +34,6 @@ _ytm_to_spotify_cache: dict[str, tuple[float, list[TrackDTO]]] = {}
 _spotify_resolve_cache: dict[str, tuple[float, TrackDTO | None]] = {}
 
 
-def clear_recommendation_bridge_caches() -> None:
-    _ytm_to_spotify_cache.clear()
-    _spotify_resolve_cache.clear()
-
-
 class CandidateSource(StrEnum):
     SIMILAR_TRACK = "similar_track"
     PERSONAL_FEED = "personal_feed"
