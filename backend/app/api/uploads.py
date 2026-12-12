@@ -54,6 +54,7 @@ router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
 ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+UPLOAD_CHUNK_SIZE = 256 * 1024  # 256 KB
 
 
 def _get_covers_dir() -> Path:
@@ -66,6 +67,31 @@ def _remove_file_if_exists(path: Path) -> None:
     if path.exists():
         with contextlib.suppress(OSError):
             os.remove(path)
+
+
+async def _save_upload_file_streamed(
+    upload_file: Any,
+    dest_path: Path,
+    *,
+    max_bytes: int,
+    too_large_detail: str,
+) -> int:
+    """Stream an UploadFile to disk in chunks while enforcing a hard size limit."""
+    total_bytes = 0
+    try:
+        with open(dest_path, "wb") as f:
+            while chunk := await upload_file.read(UPLOAD_CHUNK_SIZE):
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=too_large_detail,
+                    )
+                await asyncio.to_thread(f.write, chunk)
+    except Exception:
+        _remove_file_if_exists(dest_path)
+        raise
+    return total_bytes
 
 
 async def _get_owned_upload(
@@ -151,79 +177,87 @@ async def upload_audio_file(
             detail="Такой формат не поддерживается — нужен MP3, WAV, FLAC, OGG, M4A или AAC",
         )
 
-    # Read contents and check 50MB limit
-    contents = await file.read()
-    if len(contents) > settings.MAX_UPLOAD_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Файл больше 50 МБ",
-        )
-
     upload_dir = settings.upload_dir_path
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     unique_filename = f"{current_user.id}_{uuid.uuid4().hex[:12]}{ext}"
     dest_path = upload_dir / unique_filename
 
-    await asyncio.to_thread(dest_path.write_bytes, contents)
-
-    # Extract metadata via Mutagen
-    meta = extract_audio_metadata(dest_path)
-    duration_sec = meta.duration_seconds
-    detected_format = ext.lstrip(".").upper()
-
-    final_title = (
-        title.strip()
-        if title and title.strip()
-        else (meta.title or Path(orig_name).stem)
-    )
-    final_artist = (
-        artist.strip()
-        if artist and artist.strip()
-        else (meta.artist or "Моя музыка")
+    file_size_bytes = await _save_upload_file_streamed(
+        file,
+        dest_path,
+        max_bytes=settings.MAX_UPLOAD_SIZE_BYTES,
+        too_large_detail="Файл больше 50 МБ",
     )
 
-    # Cover resolution: form upload / form template / embedded tag
-    form = await request.form()
-    cover_item: Any = form.get("cover")
-    cover_file_name: str | None = None
-    cover_template_str: str | None = None
+    cover_dest: Path | None = None
+    try:
+        # Extract metadata via Mutagen
+        meta = await asyncio.to_thread(extract_audio_metadata, dest_path)
+        duration_sec = meta.duration_seconds
+        detected_format = ext.lstrip(".").upper()
 
-    if hasattr(cover_item, "filename") and getattr(cover_item, "filename", None):
-        img_filename = str(cover_item.filename)
-        img_ext = Path(img_filename).suffix.lower() or ".jpg"
-        if img_ext in ALLOWED_IMAGE_EXTENSIONS:
-            cover_file_name = f"{current_user.id}_{uuid.uuid4().hex[:12]}{img_ext}"
-            img_dest = _get_covers_dir() / cover_file_name
-            img_bytes = await cover_item.read()
-            await asyncio.to_thread(img_dest.write_bytes, img_bytes)
-    elif isinstance(cover_item, str) and cover_item.strip():
-        cover_val = cover_item.strip()
-        if cover_val.startswith("template:"):
-            cover_template_str = cover_val
-    elif meta.cover_bytes:
-        ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
-        c_ext = ext_map.get(meta.cover_mime or "", ".jpg")
-        cover_file_name = f"{current_user.id}_{uuid.uuid4().hex[:12]}{c_ext}"
-        img_dest = _get_covers_dir() / cover_file_name
-        await asyncio.to_thread(img_dest.write_bytes, meta.cover_bytes)
+        final_title = (
+            title.strip()
+            if title and title.strip()
+            else (meta.title or Path(orig_name).stem)
+        )
+        final_artist = (
+            artist.strip()
+            if artist and artist.strip()
+            else (meta.artist or "Моя музыка")
+        )
 
-    user_upload = UserUpload(
-        user_id=current_user.id,
-        filename=unique_filename,
-        original_name=orig_name,
-        title=final_title,
-        artist=final_artist,
-        file_type=detected_format,
-        file_size_bytes=len(contents),
-        duration_seconds=duration_sec,
-        cover_file=cover_file_name,
-        cover_template=cover_template_str,
-        is_edited=False,
-    )
-    db.add(user_upload)
-    await db.commit()
-    await db.refresh(user_upload)
+        # Cover resolution: form upload / form template / embedded tag
+        form = await request.form()
+        cover_item: Any = form.get("cover")
+        cover_file_name: str | None = None
+        cover_template_str: str | None = None
+
+        if hasattr(cover_item, "filename") and getattr(cover_item, "filename", None):
+            img_filename = str(cover_item.filename)
+            img_ext = Path(img_filename).suffix.lower() or ".jpg"
+            if img_ext in ALLOWED_IMAGE_EXTENSIONS:
+                cover_file_name = f"{current_user.id}_{uuid.uuid4().hex[:12]}{img_ext}"
+                cover_dest = _get_covers_dir() / cover_file_name
+                await _save_upload_file_streamed(
+                    cover_item,
+                    cover_dest,
+                    max_bytes=settings.MAX_COVER_SIZE_BYTES,
+                    too_large_detail="Обложка больше 10 МБ",
+                )
+        elif isinstance(cover_item, str) and cover_item.strip():
+            cover_val = cover_item.strip()
+            if cover_val.startswith("template:"):
+                cover_template_str = cover_val
+        elif meta.cover_bytes and len(meta.cover_bytes) <= settings.MAX_COVER_SIZE_BYTES:
+            ext_map = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+            c_ext = ext_map.get(meta.cover_mime or "", ".jpg")
+            cover_file_name = f"{current_user.id}_{uuid.uuid4().hex[:12]}{c_ext}"
+            cover_dest = _get_covers_dir() / cover_file_name
+            await asyncio.to_thread(cover_dest.write_bytes, meta.cover_bytes)
+
+        user_upload = UserUpload(
+            user_id=current_user.id,
+            filename=unique_filename,
+            original_name=orig_name,
+            title=final_title,
+            artist=final_artist,
+            file_type=detected_format,
+            file_size_bytes=file_size_bytes,
+            duration_seconds=duration_sec,
+            cover_file=cover_file_name,
+            cover_template=cover_template_str,
+            is_edited=False,
+        )
+        db.add(user_upload)
+        await db.commit()
+        await db.refresh(user_upload)
+    except Exception:
+        _remove_file_if_exists(dest_path)
+        if cover_dest is not None:
+            _remove_file_if_exists(cover_dest)
+        raise
 
     return _upload_to_user_file_read(user_upload)
 
@@ -284,20 +318,20 @@ async def update_upload_cover(
     if content_type.startswith("application/json"):
         try:
             body = await request.json()
-            cover_val = str(body.get("cover", "")).strip()
+            cover_val = str(body.get("cover", "")).strip() if isinstance(body, dict) else ""
         except (ValueError, TypeError):
             cover_val = ""
 
         if cover_val.startswith("template:"):
-            if upload.cover_file:
-                _remove_file_if_exists(_get_covers_dir() / upload.cover_file)
-                upload.cover_file = None
-
+            old_cover_file = upload.cover_file
+            upload.cover_file = None
             upload.cover_template = cover_val
             upload.is_edited = True
             db.add(upload)
             await db.commit()
             await db.refresh(upload)
+            if old_cover_file:
+                _remove_file_if_exists(_get_covers_dir() / old_cover_file)
             return _upload_to_user_file_read(upload)
         else:
             raise HTTPException(
@@ -319,32 +353,41 @@ async def update_upload_cover(
                 detail=f"Неподдерживаемый формат изображения {img_ext}. Допустимы: {', '.join(ALLOWED_IMAGE_EXTENSIONS)}",
             )
 
-        if upload.cover_file:
-            _remove_file_if_exists(_get_covers_dir() / upload.cover_file)
-
+        old_cover_file = upload.cover_file
         new_cover_name = f"{current_user.id}_{uuid.uuid4().hex[:12]}{img_ext}"
         img_dest = _get_covers_dir() / new_cover_name
-        img_bytes = await file_item.read()
-        await asyncio.to_thread(img_dest.write_bytes, img_bytes)
+        await _save_upload_file_streamed(
+            file_item,
+            img_dest,
+            max_bytes=settings.MAX_COVER_SIZE_BYTES,
+            too_large_detail="Обложка больше 10 МБ",
+        )
 
-        upload.cover_file = new_cover_name
-        upload.cover_template = None
-        upload.is_edited = True
-        db.add(upload)
-        await db.commit()
-        await db.refresh(upload)
+        try:
+            upload.cover_file = new_cover_name
+            upload.cover_template = None
+            upload.is_edited = True
+            db.add(upload)
+            await db.commit()
+            await db.refresh(upload)
+        except Exception:
+            _remove_file_if_exists(img_dest)
+            raise
+
+        if old_cover_file:
+            _remove_file_if_exists(_get_covers_dir() / old_cover_file)
         return _upload_to_user_file_read(upload)
 
     elif isinstance(cover_item, str) and cover_item.strip().startswith("template:"):
-        if upload.cover_file:
-            _remove_file_if_exists(_get_covers_dir() / upload.cover_file)
-            upload.cover_file = None
-
+        old_cover_file = upload.cover_file
+        upload.cover_file = None
         upload.cover_template = cover_item.strip()
         upload.is_edited = True
         db.add(upload)
         await db.commit()
         await db.refresh(upload)
+        if old_cover_file:
+            _remove_file_if_exists(_get_covers_dir() / old_cover_file)
         return _upload_to_user_file_read(upload)
 
     raise HTTPException(
@@ -363,15 +406,16 @@ async def delete_upload_cover(
     assert current_user.id is not None
     upload = await _get_owned_upload(db, current_user.id, upload_id)
 
-    if upload.cover_file:
-        _remove_file_if_exists(_get_covers_dir() / upload.cover_file)
-        upload.cover_file = None
-
+    old_cover_file = upload.cover_file
+    upload.cover_file = None
     upload.cover_template = None
     upload.is_edited = True
     db.add(upload)
     await db.commit()
     await db.refresh(upload)
+
+    if old_cover_file:
+        _remove_file_if_exists(_get_covers_dir() / old_cover_file)
 
     return _upload_to_user_file_read(upload)
 
@@ -386,9 +430,8 @@ async def delete_upload(
     assert current_user.id is not None
     upload = await _get_owned_upload(db, current_user.id, upload_id)
 
-    _remove_file_if_exists(settings.upload_dir_path / upload.filename)
-    if upload.cover_file:
-        _remove_file_if_exists(_get_covers_dir() / upload.cover_file)
+    audio_path = settings.upload_dir_path / upload.filename
+    cover_path = _get_covers_dir() / upload.cover_file if upload.cover_file else None
 
     await db.exec(
         delete(UserTrackTrim).where(
@@ -422,6 +465,10 @@ async def delete_upload(
     )
     await db.delete(upload)
     await db.commit()
+
+    _remove_file_if_exists(audio_path)
+    if cover_path is not None:
+        _remove_file_if_exists(cover_path)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
