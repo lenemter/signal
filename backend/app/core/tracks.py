@@ -272,8 +272,12 @@ async def build_tracks_from_records(
         elif srv == Service.SPOTIFY:
             external_url = f"https://open.spotify.com/track/{row.service_id}"
         elif srv == Service.YANDEX:
-            yandex_track_id, yandex_album_id= row.service_id.split(":", 2)
-            external_url = f"https://music.yandex.ru/album/{yandex_album_id}/track/{yandex_track_id}"
+            parts = row.service_id.split(":", 1)
+            if len(parts) == 2 and parts[0] and parts[1]:
+                yandex_track_id, yandex_album_id = parts
+                external_url = f"https://music.yandex.ru/album/{yandex_album_id}/track/{yandex_track_id}"
+            elif parts[0]:
+                external_url = f"https://music.yandex.ru/track/{parts[0]}"
         elif srv == Service.VK:
             external_url = row.service_id
         elif srv == Service.LOCAL:
