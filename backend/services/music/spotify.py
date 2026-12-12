@@ -266,9 +266,9 @@ class SpotifyAdapter(BaseMusicAdapter):
     def _can_refresh(self) -> bool:
         return bool(self._refresh_token and self._client_id)
 
-    def _refresh_access_token(self) -> None:
+    def _refresh_access_token(self, *, force: bool = False) -> None:
         with self._refresh_lock:
-            if self._token and self._expires_at is not None and time.time() < self._expires_at - 30:
+            if not force and self._token and self._expires_at is not None and time.time() < self._expires_at - 30:
                 return
             if not self._can_refresh():
                 raise AdapterError(ErrorKind.AUTH_FAILED, "Требуется повторная авторизация в Spotify", 401)
@@ -333,7 +333,7 @@ class SpotifyAdapter(BaseMusicAdapter):
                 raise AdapterError(ErrorKind.UNAVAILABLE, f"Ошибка сети Spotify: {exc}") from exc
 
             if resp.status_code == 401 and attempt == 0 and self._can_refresh():
-                self._refresh_access_token()
+                self._refresh_access_token(force=True)
                 continue
             if allow_404 and resp.status_code == 404:
                 return None
