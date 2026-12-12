@@ -66,7 +66,6 @@ from app.schemas.music import (
     ServiceErrorRead,
     TrackRead,
 )
-from app.schemas.service import ServiceStatusRead
 from services.music.aggregator import aggregator
 from services.music.base import AdapterError, BaseMusicAdapter
 from services.music.dto import (
@@ -120,13 +119,6 @@ async def _sync_track_like(
             adapter=adapter,
         )
     return False
-
-
-@router.get("/services", response_model=list[ServiceStatusRead])
-async def list_music_services() -> list[ServiceStatusRead]:
-    """Returns the list of music source services and their online status."""
-    statuses = aggregator.get_services_status()
-    return [ServiceStatusRead(**s) for s in statuses]
 
 
 @router.get("/search", response_model=MusicSearchResponse)

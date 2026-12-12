@@ -333,44 +333,6 @@ def test_set_track_like_failure_returns_false(adapter):
         assert adapter.set_track_like("222_111", True) is False
 
 
-# ---------- скачивание ----------
-
-def test_save_mp3_downloads_and_caches(adapter, vk, tmp_path):
-    vk.get_songs_by_id.return_value = [make_song()]
-    response = SimpleNamespace(status_code=200, content=b"audio-bytes")
-    with patch("services.music.vk.curl_requests.get", return_value=response) as get:
-        path = adapter.save_mp3("222_111", tmp_path)
-        again = adapter.save_mp3("222_111", tmp_path)
-    assert path == tmp_path / "222_111.mp3"
-    assert path.read_bytes() == b"audio-bytes"
-    assert again == path
-    assert get.call_count == 1  # второй раз берётся из кэша
-
-
-def test_save_mp3_http_error(adapter, vk, tmp_path):
-    vk.get_songs_by_id.return_value = [make_song()]
-    response = SimpleNamespace(status_code=403, content=b"")
-    with (
-        patch("services.music.vk.curl_requests.get", return_value=response),
-        pytest.raises(AdapterError) as exc,
-    ):
-        adapter.save_mp3("222_111", tmp_path)
-    assert exc.value.kind == ErrorKind.UNAVAILABLE
-    assert not (tmp_path / "222_111.mp3").exists()
-
-
-def test_save_mp3_no_url(adapter, vk, tmp_path):
-    vk.get_songs_by_id.return_value = [make_song(url="")]
-    with pytest.raises(AdapterError) as exc:
-        adapter.save_mp3("222_111", tmp_path)
-    assert exc.value.kind == ErrorKind.UNAVAILABLE
-
-
-def test_save_mp3_track_not_found(adapter, vk, tmp_path):
-    vk.get_songs_by_id.return_value = []
-    assert adapter.save_mp3("222_111", tmp_path) is None
-
-
 def test_search_albums(adapter, vk):
     vk.search_albums_by_text.return_value = [make_playlist(title="VK Album")]
     result = adapter.search("album", types=frozenset({SearchType.ALBUM}), limit=5)

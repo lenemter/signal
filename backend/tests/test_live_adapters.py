@@ -96,9 +96,9 @@ def test_yandex_invalid_token_is_rejected():
 
 # ====================== VK Музыка ======================
 
-VK_TOKEN = settings.VK_TOKEN
-VK_USER_AGENT = settings.VK_USER_AGENT or settings.VK_DEFAULT_USER_AGENT
-VK_ACCOUNT_ID = settings.VK_ACCOUNT_ID
+VK_TOKEN = os.getenv("VK_TOKEN")
+VK_USER_AGENT = os.getenv("VK_USER_AGENT") or settings.VK_DEFAULT_USER_AGENT
+VK_ACCOUNT_ID = os.getenv("VK_ACCOUNT_ID")
 needs_vk = pytest.mark.skipif(not VK_TOKEN, reason="нужен VK_TOKEN")
 
 
@@ -139,7 +139,7 @@ def test_vk_invalid_token_is_rejected():
 
 # ====================== YouTube Music ======================
 
-YT_AUTH_FILE = settings.YTMUSIC_AUTH_FILE
+YT_AUTH_FILE = os.getenv("YTMUSIC_AUTH_FILE")
 needs_yt_auth = pytest.mark.skipif(
     not (YT_AUTH_FILE and Path(YT_AUTH_FILE).is_file()),
     reason="нужен YTMUSIC_AUTH_FILE",
