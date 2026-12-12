@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import Column, DateTime, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
-from app.models.common import service_column
+from app.models.common import service_column, user_id_column
 from services.music.dto import Service
 
 
@@ -16,7 +16,7 @@ class UserTrackTrim(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     start_seconds: float = Field(nullable=False)

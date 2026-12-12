@@ -2,15 +2,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, func
+from sqlalchemy import Column, DateTime, Index, func
 from sqlmodel import Field, SQLModel
+
+from app.models.common import user_id_column
 
 
 class UserUpload(SQLModel, table=True):
     __tablename__ = "user_uploads"
+    __table_args__ = (
+        Index("ix_user_uploads_user_created_at", "user_id", "created_at"),
+    )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     filename: str = Field(max_length=255, nullable=False)
     original_name: str = Field(max_length=255, nullable=False)
     title: str = Field(max_length=255, nullable=False)

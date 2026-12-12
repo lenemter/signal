@@ -1,9 +1,19 @@
 from __future__ import annotations
 
-from sqlalchemy import Column
+from sqlalchemy import Column, ForeignKey, Integer
 from sqlalchemy import Enum as SAEnum
 
 from services.music.dto import Service
+
+
+def user_id_column() -> Column:
+    """Create a non-null indexed user_id foreign key column with ON DELETE CASCADE."""
+    return Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
 
 
 def service_column() -> Column:
