@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Неофициальный адаптер YouTube Music: метаданные через ytmusicapi, аудио-ссылка через yt-dlp.
 
 Форматы service_id:

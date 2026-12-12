@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from sqlalchemy import Column, ForeignKey, Integer
 from sqlalchemy import Enum as SAEnum
 
