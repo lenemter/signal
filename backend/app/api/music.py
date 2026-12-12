@@ -1229,7 +1229,7 @@ async def _build_artist_profile_response(
     top_tracks_out: list[TrackRead] = []
     for t in profile.top_tracks:
         t_dict = t.to_frontend_dict()
-        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
+        if (t.service.value, t.service_id) in liked_keys:
             t_dict["liked"] = True
         top_tracks_out.append(TrackRead(**t_dict))
 
@@ -1331,7 +1331,7 @@ async def _build_radio_response(
     tracks_out: list[TrackRead] = []
     for t in tracks:
         t_dict = t.to_frontend_dict()
-        if (t.service.value, t.service_id) in liked_keys or t_dict["track_key"] in liked_keys:
+        if (t.service.value, t.service_id) in liked_keys:
             t_dict["liked"] = True
         tracks_out.append(TrackRead(**t_dict))
 
