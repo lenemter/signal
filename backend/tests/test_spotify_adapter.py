@@ -408,6 +408,25 @@ def test_spotify_oauth_exchange_and_token_endpoint(client: TestClient):
     assert tok_resp.status_code == 200
     assert tok_resp.json()["access_token"] == "sp_acc"
 
+    # Omitted `product` field (Spotify Dev/Personal tier /v1/me) also succeeds
+    mock_async_client.get.return_value = _mock_response(
+        200,
+        {"id": "u3", "display_name": "DevMode User"},
+    )
+    with patch("app.api.services.httpx.AsyncClient", return_value=mock_async_client):
+        resp_no_product = client.post(
+            "/api/services/spotify/oauth/exchange",
+            json={
+                "code": "auth_code",
+                "code_verifier": "verifier",
+                "redirect_uri": "http://127.0.0.1:5173/spotify-callback",
+                "client_id": "user_cid",
+            },
+            headers=headers,
+        )
+    assert resp_no_product.status_code == 200
+    assert resp_no_product.json()["account_name"] == "DevMode User"
+
 
 def test_spotify_adapter_get_track_uses_ttl_cache():
     from services.music import spotify as sp_mod

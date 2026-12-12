@@ -681,7 +681,10 @@ async def exchange_spotify_oauth_code(
 
         me = me_resp.json()
 
-    if me.get("product") != "premium":
+    # Spotify removed the `product` field from GET /v1/me for Development/Personal-tier apps.
+    # Reject only when Spotify explicitly reports a non-premium tier.
+    product = me.get("product")
+    if product is not None and product != "premium":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Для воспроизведения Spotify через плеер требуется подписка Spotify Premium",
