@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
 
-from app.api.deps import get_current_active_user, get_current_user
+from app.api.deps import get_current_active_user
 from app.config import settings
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.database import get_db
@@ -113,7 +113,7 @@ async def list_services() -> list[ServiceStatusRead]:
 
 @router.get("/connections", response_model=list[ServiceConnectionStatus])
 async def get_user_connections(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[ServiceConnectionStatus]:
     """Returns account connection and activation status for each service for the current user."""
@@ -148,7 +148,7 @@ async def get_user_connections(
 async def connect_service(
     service: ServiceName,
     req: ConnectServiceRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ServiceConnectionStatus:
     """Connect a user account to a music service (Yandex, YouTube, or VK)."""
@@ -277,7 +277,7 @@ async def connect_service(
 @router.delete("/{service}/disconnect", response_model=ServiceConnectionStatus)
 async def disconnect_service(
     service: ServiceName,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ServiceConnectionStatus:
     """Disconnect and remove credentials for a linked music service."""
@@ -310,7 +310,7 @@ async def disconnect_service(
 async def toggle_service(
     service: ServiceName,
     req: ToggleServiceRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ServiceConnectionStatus:
     """Enable or disable a service source for search and recommendations."""
@@ -372,7 +372,7 @@ async def get_youtube_device_code(
 @router.post("/youtube/oauth/poll-token")
 async def poll_youtube_token(
     req: YouTubePollTokenRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Polls Google for tokens after user enters code on verification_url and saves to user account."""
@@ -422,7 +422,7 @@ async def poll_youtube_token(
 
 @router.post("/yandex/oauth/device-code", response_model=YouTubeDeviceCodeResponse)
 async def get_yandex_device_code(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> YouTubeDeviceCodeResponse:
     """Starts Yandex OAuth Device Flow: returns a code the user enters on the verification page."""
     from yandex_music import Client
@@ -448,7 +448,7 @@ async def get_yandex_device_code(
 @router.post("/yandex/oauth/poll-token")
 async def poll_yandex_token(
     req: YandexPollTokenRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Polls Yandex for the token after the user confirms the code, then saves it to the user account."""
@@ -550,7 +550,7 @@ def _vk_login_step(login: str, password: str, code: str | None) -> dict[str, Any
 @router.post("/vk/login")
 async def login_vk(
     req: VkLoginRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     """Links VK Music by login and password. The password is used once and never stored."""
@@ -595,7 +595,7 @@ async def get_spotify_oauth_config() -> SpotifyOAuthConfigResponse:
 @router.post("/spotify/oauth/exchange")
 async def exchange_spotify_oauth_code(
     req: SpotifyOAuthExchangeRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
     """Exchanges a Spotify PKCE authorization code for tokens and links the user's Premium account."""
@@ -714,7 +714,7 @@ async def exchange_spotify_oauth_code(
 
 @router.get("/spotify/token", response_model=SpotifyTokenResponse)
 async def get_spotify_access_token(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SpotifyTokenResponse:
     """Returns a fresh Spotify access token for the frontend Web Playback SDK."""
