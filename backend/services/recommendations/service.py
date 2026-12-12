@@ -75,6 +75,8 @@ async def get_daily_wave(
     )
     tracks = all_tracks[:limit]
 
+    user_id = user.id
+    assert user_id is not None
     serialized = json.dumps([t.model_dump() for t in all_tracks], ensure_ascii=False)
     if cached_row:
         cached_row.wave_date = today_iso
@@ -85,7 +87,7 @@ async def get_daily_wave(
     else:
         db.add(
             UserWaveCache(
-                user_id=user.id,
+                user_id=user_id,
                 wave_date=today_iso,
                 seed=effective_seed,
                 tracks_json=serialized,
@@ -97,7 +99,7 @@ async def get_daily_wave(
     except IntegrityError:
         await db.rollback()
         existing = (
-            await db.exec(select(UserWaveCache).where(UserWaveCache.user_id == user.id))
+            await db.exec(select(UserWaveCache).where(UserWaveCache.user_id == user_id))
         ).first()
         if existing:
             existing.wave_date = today_iso
@@ -207,10 +209,11 @@ async def record_feedback(
 ) -> UserTrackSignal:
     """Persist implicit/explicit track feedback and invalidate wave cache on dislike."""
     assert user.id is not None
+    user_id = user.id
     current_time = now or datetime.now(UTC)
 
     stmt = select(UserTrackSignal).where(
-        UserTrackSignal.user_id == user.id,
+        UserTrackSignal.user_id == user_id,
         UserTrackSignal.service == req.service,
         UserTrackSignal.service_id == req.service_id,
     )
@@ -230,7 +233,7 @@ async def record_feedback(
         signal = (
             await db.exec(
                 select(UserTrackSignal).where(
-                    UserTrackSignal.user_id == user.id,
+                    UserTrackSignal.user_id == user_id,
                     UserTrackSignal.service == target_srv,
                     UserTrackSignal.service_id == target_sid,
                 )
@@ -238,7 +241,7 @@ async def record_feedback(
         ).first()
         if signal is None:
             signal = UserTrackSignal(
-                user_id=user.id,
+                user_id=user_id,
                 service=target_srv,
                 service_id=target_sid,
                 title=title,
@@ -250,7 +253,7 @@ async def record_feedback(
     db.add(signal)
 
     if req.action == FeedbackAction.DISLIKE:
-        await invalidate_wave_cache(db, user.id)
+        await invalidate_wave_cache(db, user_id)
 
     try:
         await db.commit()
@@ -259,7 +262,7 @@ async def record_feedback(
         existing = (
             await db.exec(
                 select(UserTrackSignal).where(
-                    UserTrackSignal.user_id == user.id,
+                    UserTrackSignal.user_id == user_id,
                     UserTrackSignal.service == target_srv,
                     UserTrackSignal.service_id == target_sid,
                 )
@@ -270,7 +273,7 @@ async def record_feedback(
         _apply_feedback_to_signal(existing, req, current_time)
         db.add(existing)
         if req.action == FeedbackAction.DISLIKE:
-            await invalidate_wave_cache(db, user.id)
+            await invalidate_wave_cache(db, user_id)
         await db.commit()
         signal = existing
 

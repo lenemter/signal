@@ -427,13 +427,15 @@ async def add_track_to_playlist(
             duration=duration,
         )
     )
+    user_id = current_user.id
+    assert user_id is not None
     playlist.updated_at = datetime.now(UTC)
     db.add(playlist)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        playlist = await _get_owned_playlist(db, current_user.id, playlist_id)
+        playlist = await _get_owned_playlist(db, user_id, playlist_id)
         return await _build_playlist_read(db, playlist)
     await db.refresh(playlist)
     return await _build_playlist_read(db, playlist)
