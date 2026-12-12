@@ -93,7 +93,16 @@ async def build_user_taste_profile(
     current_time = now or datetime.now(UTC)
     cooldown_cutoff = current_time - timedelta(hours=RECENT_COOLDOWN_HOURS)
 
-    likes = list((await db.exec(select(UserLike).where(UserLike.user_id == user_id).limit(500))).all())
+    likes = list(
+        (
+            await db.exec(
+                select(UserLike)
+                .where(UserLike.user_id == user_id)
+                .order_by(UserLike.created_at.desc())  # type: ignore[attr-defined]
+                .limit(500)
+            )
+        ).all()
+    )
     service_favorites = list(
         (
             await db.exec(
@@ -123,13 +132,35 @@ async def build_user_taste_profile(
                 select(UserPlaylistTrack)
                 .join(UserPlaylist, UserPlaylistTrack.playlist_id == UserPlaylist.id)  # type: ignore[arg-type]
                 .where(UserPlaylist.user_id == user_id)
+                .order_by(UserPlaylistTrack.created_at.desc())  # type: ignore[attr-defined]
                 .limit(500)
             )
         ).all()
     )
-    signals = list(
-        (await db.exec(select(UserTrackSignal).where(UserTrackSignal.user_id == user_id).limit(500))).all()
+    recent_signals = list(
+        (
+            await db.exec(
+                select(UserTrackSignal)
+                .where(UserTrackSignal.user_id == user_id)
+                .order_by(UserTrackSignal.last_event_at.desc())  # type: ignore[attr-defined]
+                .limit(500)
+            )
+        ).all()
     )
+    disliked_signals = list(
+        (
+            await db.exec(
+                select(UserTrackSignal).where(
+                    UserTrackSignal.user_id == user_id,
+                    UserTrackSignal.disliked == True,
+                )
+            )
+        ).all()
+    )
+    seen_signal_keys = {(s.service, s.service_id) for s in recent_signals}
+    signals = recent_signals + [
+        s for s in disliked_signals if (s.service, s.service_id) not in seen_signal_keys
+    ]
 
     profile = UserTasteProfile(user_id=user_id)
     track_scores: dict[tuple[str, str], tuple[Service, str, str, str, float]] = {}
