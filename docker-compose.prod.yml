@@ -10,7 +10,8 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}
       - YOUTUBE_CLIENT_ID=${YOUTUBE_CLIENT_ID:-}
       - YOUTUBE_CLIENT_SECRET=${YOUTUBE_CLIENT_SECRET:-}
-    volumes: !reset []
+    volumes: !override
+      - uploads_data:/app/uploads
 
   frontend:
     build:
@@ -20,3 +21,6 @@ services:
     ports: !override
       - "8080:80"
     volumes: !reset []
+
+volumes:
+  uploads_data:
