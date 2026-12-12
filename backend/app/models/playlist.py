@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
-from app.models.common import service_column
+from app.models.common import service_column, user_id_column
 from services.music.dto import Service
 
 
@@ -16,7 +16,7 @@ class UserPlaylist(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     name: str = Field(max_length=255, nullable=False)
     normalized_name: str = Field(max_length=255, index=True, nullable=False)
     created_at: datetime = Field(
@@ -33,6 +33,7 @@ class UserPlaylistTrack(SQLModel, table=True):
     __tablename__ = "user_playlist_tracks"
     __table_args__ = (
         UniqueConstraint("playlist_id", "service", "service_id", name="uq_user_playlist_tracks_item"),
+        Index("ix_user_playlist_tracks_playlist_position", "playlist_id", "position"),
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
@@ -64,7 +65,7 @@ class HiddenServicePlaylist(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     created_at: datetime = Field(
@@ -80,7 +81,7 @@ class UserSavedAlbum(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     title: str = Field(max_length=255, nullable=False)
@@ -105,7 +106,7 @@ class UserServiceAlbumSync(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     synced_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
@@ -120,7 +121,7 @@ class UserServicePlaylist(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     title: str = Field(max_length=255, nullable=False)
@@ -143,7 +144,7 @@ class UserServicePlaylistSync(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     synced_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),

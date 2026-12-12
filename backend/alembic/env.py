@@ -28,8 +28,8 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Set database URL dynamically from app settings
-config.set_main_option("sqlalchemy.url", settings.async_database_url)
+# Set database URL dynamically from app settings (escape % for ConfigParser interpolation)
+config.set_main_option("sqlalchemy.url", settings.async_database_url.replace("%", "%%"))
 
 target_metadata = SQLModel.metadata
 

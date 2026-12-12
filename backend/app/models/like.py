@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Column, DateTime, UniqueConstraint, func
+from sqlalchemy import Column, DateTime, Index, UniqueConstraint, func
 from sqlmodel import Field, SQLModel
 
-from app.models.common import service_column
+from app.models.common import service_column, user_id_column
 from services.music.dto import Service
 
 
@@ -13,10 +13,11 @@ class UserLike(SQLModel, table=True):
     __tablename__ = "user_likes"
     __table_args__ = (
         UniqueConstraint("user_id", "service", "service_id", name="uq_user_likes_track"),
+        Index("ix_user_likes_user_created_at", "user_id", "created_at"),
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     title: str = Field(default="", max_length=255, nullable=False)
@@ -36,7 +37,7 @@ class UserServiceFavorite(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     service_id: str = Field(max_length=255, index=True, nullable=False)
     title: str = Field(default="", max_length=255, nullable=False)
@@ -55,7 +56,7 @@ class UserServiceFavoriteSync(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True, index=True)
-    user_id: int = Field(foreign_key="users.id", index=True, nullable=False)
+    user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
     latest_added_at: str | None = Field(default=None, max_length=64)
     remote_total: int | None = Field(default=None)
