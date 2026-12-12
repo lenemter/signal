@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_active_user, get_current_user
 from app.config import settings
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.database import get_db
@@ -30,6 +30,7 @@ from app.schemas.service import (
     ToggleServiceRequest,
     VkLoginRequest,
     YandexPollTokenRequest,
+    YouTubeDeviceCodeRequest,
     YouTubeDeviceCodeResponse,
     YouTubePollTokenRequest,
 )
@@ -337,16 +338,17 @@ async def toggle_service(
 
 @router.post("/youtube/oauth/device-code", response_model=YouTubeDeviceCodeResponse)
 async def get_youtube_device_code(
-    client_id: str | None = None,
-    client_secret: str | None = None,
+    current_user: Annotated[User, Depends(get_current_active_user)],
+    req: YouTubeDeviceCodeRequest | None = None,
 ) -> YouTubeDeviceCodeResponse:
     """Initiates Google OAuth TV/Device Code flow for YouTube Music authorization."""
-    cid = client_id or settings.YOUTUBE_CLIENT_ID
-    csec = client_secret or settings.YOUTUBE_CLIENT_SECRET
+    _ = current_user
+    cid = (req.client_id if req else None) or settings.YOUTUBE_CLIENT_ID
+    csec = (req.client_secret if req else None) or settings.YOUTUBE_CLIENT_SECRET
     if not cid or not csec:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Google OAuth CLIENT_ID and CLIENT_SECRET must be configured in settings or provided in query",
+            detail="Google OAuth CLIENT_ID and CLIENT_SECRET must be configured in settings or provided in request body",
         )
 
     try:

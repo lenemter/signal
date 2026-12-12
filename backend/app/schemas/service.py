@@ -32,6 +32,11 @@ class ToggleServiceRequest(BaseModel):
     is_active: bool
 
 
+class YouTubeDeviceCodeRequest(BaseModel):
+    client_id: str | None = None
+    client_secret: str | None = None
+
+
 class YouTubeDeviceCodeResponse(BaseModel):
     device_code: str
     user_code: str

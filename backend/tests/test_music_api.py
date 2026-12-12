@@ -394,6 +394,19 @@ def test_user_personal_playlists_and_favorites(client: TestClient):
 
 
 def test_youtube_device_code_endpoint(client: TestClient):
+    # Unauthenticated callers must be rejected
+    unauth_resp = client.post(
+        "/api/services/youtube/oauth/device-code",
+        json={"client_id": "test_cid", "client_secret": "test_sec"},
+    )
+    assert unauth_resp.status_code == 401
+
+    email = "yt_device_user@example.com"
+    password = "SecurePassword123!"
+    client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "YT User"})
+    token = client.post("/api/auth/token", json={"email": email, "password": password}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
     mock_code_data = {
         "device_code": "dev123",
         "user_code": "ABCD-EFGH",
@@ -408,7 +421,9 @@ def test_youtube_device_code_endpoint(client: TestClient):
         mock_creds_cls.return_value = mock_creds
 
         resp = client.post(
-            "/api/services/youtube/oauth/device-code?client_id=test_cid&client_secret=test_sec"
+            "/api/services/youtube/oauth/device-code",
+            json={"client_id": "test_cid", "client_secret": "test_sec"},
+            headers=headers,
         )
 
     assert resp.status_code == 200
