@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # Uploads
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_BYTES: int = 50 * 1024 * 1024  # 50 MB
+    MAX_COVER_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
 
     # Database
     DATABASE_URL: str | None = None
