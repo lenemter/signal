@@ -6,8 +6,6 @@
     плейлист  "{owner_uid}:{kind}"
     альбом    "{album_id}"
 """
-from __future__ import annotations
-
 import logging
 import time
 from collections.abc import Iterator

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Неофициальный адаптер VK Музыки на базе библиотеки vkpymusic.
 
 Форматы service_id:
