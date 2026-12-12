@@ -1,5 +1,7 @@
 from collections.abc import AsyncGenerator
+from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
@@ -9,16 +11,29 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import settings
 
-connect_args = {}
-if "sqlite" in settings.async_database_url:
+is_sqlite = "sqlite" in settings.async_database_url
+connect_args: dict[str, Any] = {}
+engine_kwargs: dict[str, Any] = {
+    "echo": False,
+    "pool_pre_ping": True,
+}
+if is_sqlite:
     connect_args["check_same_thread"] = False
+else:
+    engine_kwargs["pool_recycle"] = 1800
 
 engine = create_async_engine(
     settings.async_database_url,
-    echo=False,
     connect_args=connect_args,
-    future=True,
+    **engine_kwargs,
 )
+
+if is_sqlite:
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
@@ -32,8 +47,9 @@ async def get_db() -> AsyncGenerator[AsyncSession]:
     async with AsyncSessionLocal() as session:
         try:
             yield session
-        finally:
-            await session.close()
+        except Exception:
+            await session.rollback()
+            raise
 
 
 async def init_db() -> None:
