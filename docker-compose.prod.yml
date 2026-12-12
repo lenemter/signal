@@ -2,7 +2,7 @@ services:
   backend:
     environment: !override
       - DEBUG=${DEBUG:-0}
-      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-prod-signal-token}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in production}
       - POSTGRES_DB=${POSTGRES_DB:-app_db}
       - POSTGRES_USER=${POSTGRES_USER:-app_user}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-app_password}
