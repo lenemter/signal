@@ -4,6 +4,9 @@ import type { EngineEvents, PlayerEngine } from "./types.ts";
 type YouTubePlayer = {
     playVideo: () => void
     pauseVideo: () => void
+    stopVideo: () => void
+    loadVideoById: (videoId: string) => void
+    cueVideoById: (videoId: string) => void
     seekTo: (seconds: number, allowSeekAhead: boolean) => void
     setVolume: (volume: number) => void
     getCurrentTime: () => number
@@ -22,7 +25,31 @@ declare global {
     }
 }
 
+type ActiveController = {
+    videoId: string
+    wantsToPlay: boolean
+    volume: number
+    events: EngineEvents
+    onReady: () => void
+}
+
 let apiReady: Promise<YouTubeApi> | null = null;
+let sharedPlayer: YouTubePlayer | null = null;
+let sharedBox: HTMLDivElement | null = null;
+let sharedReady = false;
+let activeController: ActiveController | null = null;
+
+function resetSharedPlayer() {
+    sharedReady = false;
+    try {
+        sharedPlayer?.destroy();
+    } catch {
+        // ignore teardown errors
+    }
+    sharedPlayer = null;
+    sharedBox?.remove();
+    sharedBox = null;
+}
 
 function loadYouTubeApi() {
     if (apiReady === null) {
@@ -59,18 +86,23 @@ function describeYoutubeError(code: number) {
 }
 
 export function createYouTubeEngine(events: EngineEvents): PlayerEngine {
-    let player: YouTubePlayer | null = null;
-    let isReady = false;
-    let wantsToPlay = false;
-    let volume = 1;
     let isDestroyed = false;
     let timer: number | undefined;
     let readyTimer: number | undefined;
-    const box = createHiddenBox();
+
+    const controller: ActiveController = {
+        videoId: "",
+        wantsToPlay: false,
+        volume: 1,
+        events,
+        onReady: () => {
+            clearTimeout(readyTimer);
+        },
+    };
 
     function sendTime() {
-        if (player && isReady && !isDestroyed) {
-            events.onTime(player.getCurrentTime(), player.getDuration());
+        if (sharedPlayer && sharedReady && activeController === controller && !isDestroyed) {
+            events.onTime(sharedPlayer.getCurrentTime(), sharedPlayer.getDuration());
         }
     }
 
@@ -81,82 +113,119 @@ export function createYouTubeEngine(events: EngineEvents): PlayerEngine {
                 return;
             }
 
-            const element = document.createElement("div");
-            box.appendChild(element);
-
-            player = new api.Player(element, {
-                videoId: videoId,
-                width: 200,
-                height: 200,
-                playerVars: { autoplay: 0, controls: 0, playsinline: 1, disablekb: 1 },
-                events: {
-                    onReady: () => {
-                        isReady = true;
-                        clearTimeout(readyTimer);
-                        player?.setVolume(volume * 100);
-                        if (wantsToPlay) {
-                            player?.playVideo();
-                        }
-                    },
-                    onStateChange: (event: { data: number }) => {
-                        if (isDestroyed) {
-                            return;
-                        }
-                        if (event.data === 1) {
-                            events.onPlayingChange(true);
-                        }
-                        if (event.data === 2) {
-                            events.onPlayingChange(false);
-                        }
-                        if (event.data === 0) {
-                            events.onPlayingChange(false);
-                            events.onEnded();
-                        }
-                    },
-                    onError: (event: { data: number }) => {
-                        if (!isDestroyed) {
-                            events.onError(describeYoutubeError(event.data));
-                        }
-                    },
-                },
-            });
-
+            controller.videoId = videoId;
+            activeController = controller;
             timer = setInterval(sendTime, 250);
+
+            if (sharedPlayer && sharedReady) {
+                sharedPlayer.setVolume(controller.volume * 100);
+                if (controller.wantsToPlay) {
+                    sharedPlayer.loadVideoById(videoId);
+                } else {
+                    sharedPlayer.cueVideoById(videoId);
+                }
+                return;
+            }
+
+            if (!sharedPlayer) {
+                sharedBox = createHiddenBox();
+                const element = document.createElement("div");
+                sharedBox.appendChild(element);
+
+                sharedPlayer = new api.Player(element, {
+                    videoId: videoId,
+                    width: 200,
+                    height: 200,
+                    playerVars: { autoplay: 0, controls: 0, playsinline: 1, disablekb: 1 },
+                    events: {
+                        onReady: () => {
+                            sharedReady = true;
+                            const current = activeController;
+                            if (!current || !sharedPlayer) {
+                                return;
+                            }
+                            current.onReady();
+                            sharedPlayer.setVolume(current.volume * 100);
+                            if (current.videoId !== videoId) {
+                                if (current.wantsToPlay) {
+                                    sharedPlayer.loadVideoById(current.videoId);
+                                } else {
+                                    sharedPlayer.cueVideoById(current.videoId);
+                                }
+                            } else if (current.wantsToPlay) {
+                                sharedPlayer.playVideo();
+                            }
+                        },
+                        onStateChange: (event: { data: number }) => {
+                            const current = activeController;
+                            if (!current) {
+                                return;
+                            }
+                            if (event.data === 1) {
+                                current.events.onPlayingChange(true);
+                            }
+                            if (event.data === 2) {
+                                current.events.onPlayingChange(false);
+                            }
+                            if (event.data === 0) {
+                                current.events.onPlayingChange(false);
+                                current.events.onEnded();
+                            }
+                        },
+                        onError: (event: { data: number }) => {
+                            const current = activeController;
+                            if (current) {
+                                current.events.onError(describeYoutubeError(event.data));
+                            }
+                        },
+                    },
+                });
+            }
+
             readyTimer = setTimeout(() => {
-                if (!isReady && !isDestroyed) {
+                if (!sharedReady && activeController === controller && !isDestroyed) {
+                    resetSharedPlayer();
                     events.onError("Плеер YouTube не отвечает");
                 }
             }, LOAD_TIMEOUT);
         },
         play() {
-            wantsToPlay = true;
-            if (player && isReady) {
-                player.playVideo();
+            controller.wantsToPlay = true;
+            if (sharedPlayer && sharedReady && activeController === controller) {
+                sharedPlayer.playVideo();
             }
         },
         pause() {
-            wantsToPlay = false;
-            if (player && isReady) {
-                player.pauseVideo();
+            controller.wantsToPlay = false;
+            if (sharedPlayer && sharedReady && activeController === controller) {
+                sharedPlayer.pauseVideo();
             }
         },
         seek(seconds) {
-            if (player && isReady) {
-                player.seekTo(seconds, true);
+            if (sharedPlayer && sharedReady && activeController === controller) {
+                sharedPlayer.seekTo(seconds, true);
             }
         },
         setVolume(newVolume) {
-            volume = newVolume;
-            if (player && isReady) {
-                player.setVolume(newVolume * 100);
+            controller.volume = newVolume;
+            if (sharedPlayer && sharedReady && activeController === controller) {
+                sharedPlayer.setVolume(newVolume * 100);
             }
         },
         destroy() {
             isDestroyed = true;
             clearInterval(timer);
             clearTimeout(readyTimer);
-            player?.destroy();
-            box.remove();
+            if (activeController === controller) {
+                activeController = null;
+                if (sharedPlayer && sharedReady) {
+                    try {
+                        sharedPlayer.stopVideo();
+                    } catch {
+                        // ignore stop errors
+                    }
+                }
+            }
         },
     };
 }

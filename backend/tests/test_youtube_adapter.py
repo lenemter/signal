@@ -245,11 +245,20 @@ def test_get_track_ignores_id_suffix(adapter, yt):
 
 
 def test_get_track_resolves_audio_url(yt):
+    from services.music.youtube_music import _AUDIO_URL_CACHE
+
+    _AUDIO_URL_CACHE.clear()
     yt.get_watch_playlist.return_value = {"tracks": [make_item()]}
-    with patch("services.music.youtube_music._resolve_audio_url", return_value="https://audio"):
-        dto = YouTubeMusicAdapter().get_track(VIDEO_ID)
+    with patch("services.music.youtube_music._resolve_audio_url", return_value="https://audio") as mock_resolve:
+        adp = YouTubeMusicAdapter()
+        dto = adp.get_track(VIDEO_ID)
+        dto_cached = adp.get_track(VIDEO_ID)
     assert dto is not None
     assert dto.direct_audio_url == "https://audio"
+    assert dto_cached is not None
+    assert dto_cached.direct_audio_url == "https://audio"
+    assert mock_resolve.call_count == 1
+    assert yt.get_watch_playlist.call_count == 1
 
 
 def test_get_track_not_found(adapter, yt):

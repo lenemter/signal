@@ -880,7 +880,12 @@ async def get_track(
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> TrackRead:
     """Retrieve full track metadata and playback parameters by service and service ID."""
-    user_adapter = await get_user_adapter(db, current_user, service)
+    # YouTube get_track is public and benefits from the shared adapter's metadata cache
+    user_adapter = (
+        None
+        if service == Service.YOUTUBE
+        else await get_user_adapter(db, current_user, service)
+    )
     try:
         try:
             track_dto = await aggregator.get_track(
@@ -941,7 +946,11 @@ async def get_playback_info(
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> PlaybackInfo:
     """Retrieve playback parameters (iframe ref, SDK ref, direct audio url) for a track."""
-    user_adapter = await get_user_adapter(db, current_user, service)
+    user_adapter = (
+        None
+        if service == Service.YOUTUBE
+        else await get_user_adapter(db, current_user, service)
+    )
     try:
         try:
             track_dto = await aggregator.get_track(
