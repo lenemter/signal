@@ -79,14 +79,6 @@ class BaseMusicAdapter(ABC):
         """Fetch user's liked/favorite tracks for this service."""
         return []
 
-    def set_track_like(
-        self,
-        service_id: str,
-        liked: bool,
-    ) -> bool:
-        """Like or unlike a track in this service. Returns True if succeeded."""
-        return False
-
     def get_similar_tracks(
         self,
         service_id: str,

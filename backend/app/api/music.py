@@ -105,22 +105,6 @@ async def _get_hidden_playlist_keys(
     return {(s, sid) for s, sid in res.all()}
 
 
-async def _sync_track_like(
-    adapter: BaseMusicAdapter | None,
-    service: Service,
-    service_id: ServiceId,
-    liked: bool,
-) -> bool:
-    if isinstance(adapter, LocalFilesAdapter):
-        return await aggregator.set_track_like(
-            service=service,
-            service_id=service_id,
-            liked=liked,
-            adapter=adapter,
-        )
-    return False
-
-
 @router.get("/search", response_model=MusicSearchResponse)
 async def search_music(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -779,7 +763,7 @@ async def like_track(
         await invalidate_wave_cache(db, current_user.id)
         await db.commit()
 
-    synced = await _sync_track_like(user_adapter, service, service_id, liked=True)
+    synced = service == Service.LOCAL
 
     if t_dto is None and isinstance(user_adapter, LocalFilesAdapter):
         t_dto = await aggregator.get_track(service, service_id, adapter=user_adapter)
@@ -869,8 +853,7 @@ async def unlike_track(
     await invalidate_wave_cache(db, current_user.id)
     await db.commit()
 
-    user_adapter = await get_user_adapter(db, current_user, service)
-    synced = await _sync_track_like(user_adapter, service, service_id, liked=False)
+    synced = service == Service.LOCAL
 
     source_code = get_source_code(service)
     numeric_id = stable_numeric_id(f"{service}:{service_id}")

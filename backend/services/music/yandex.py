@@ -443,23 +443,6 @@ class YandexMusicAdapter(BaseMusicAdapter):
             tracks = likes.fetch_tracks() or []
             return [t_dto for t in tracks if (t_dto := _to_track(t)) is not None][:limit]
 
-    def set_track_like(
-        self,
-        service_id: str,
-        liked: bool,
-    ) -> bool:
-        with _translate_errors():
-            try:
-                actual_id = service_id.split(":")[0]
-                if liked:
-                    self._client.users_likes_tracks_add(track_ids=[actual_id])
-                else:
-                    self._client.users_likes_tracks_remove(track_ids=[actual_id])
-                return True
-            except Exception as e:  # noqa: BLE001
-                log.warning("Failed to sync Yandex like: %s", e)
-                return False
-
     def get_similar_tracks(
         self,
         service_id: str,
