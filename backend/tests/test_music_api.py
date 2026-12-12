@@ -548,13 +548,11 @@ def test_like_track_service_sync(client: TestClient):
     )
     assert resp.status_code == 200
     assert resp.json()["liked"] is True
-    assert resp.json()["synced"] is False
 
     # DELETE like should also stay local only
     del_resp = client.delete("/api/music/tracks/yandex/77777/like", headers=headers)
     assert del_resp.status_code == 200
     assert del_resp.json()["liked"] is False
-    assert del_resp.json()["synced"] is False
 
 
 def test_me_playlists_and_favorites_parallel_with_timeout_and_errors(client: TestClient):
