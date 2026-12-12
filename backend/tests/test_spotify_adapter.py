@@ -459,3 +459,37 @@ def test_spotify_adapter_rejects_malicious_service_ids():
             adapter.set_track_like(bad_id, True)
 
     client.request.assert_not_called()
+
+
+def test_spotify_adapter_forces_refresh_on_401_with_future_expires_at():
+    client = MagicMock(spec=httpx.Client)
+    client.request.side_effect = [
+        _mock_response(401),
+        _mock_response(
+            200,
+            {
+                "id": "tr_refreshed",
+                "name": "Refreshed Song",
+                "artists": [{"id": "a1", "name": "Artist"}],
+                "duration_ms": 180000,
+            },
+        ),
+    ]
+    client.post.return_value = _mock_response(
+        200,
+        {"access_token": "new_tok", "expires_in": 3600},
+    )
+    adapter = SpotifyAdapter(
+        token="revoked_tok",
+        refresh_token="ref_tok",
+        client_id="cid",
+        expires_at=time.time() + 3600,
+        client=client,
+    )
+
+    track = adapter.get_track("tr_refreshed")
+    assert track is not None
+    assert track.service_id == "tr_refreshed"
+    client.post.assert_called_once()
+    refreshed = adapter.pop_refreshed_credentials()
+    assert refreshed is not None and refreshed[0] == "new_tok"
