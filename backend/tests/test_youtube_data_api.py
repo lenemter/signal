@@ -161,6 +161,74 @@ def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
     assert is_full is False
 
 
+def test_sync_liked_tracks_captures_published_at_and_backfills_legacy_marker(monkeypatch) -> None:
+    yt_api_mod._shorts_cache.clear()
+    api = YouTubeDataApi({"refresh_token": "rt"}, client_id="cid", client_secret="sec")
+    monkeypatch.setattr(api, "_is_short_video", lambda vid, client=None: False)
+
+    seen_parts: list[str] = []
+
+    def fake_get(path: str, params: dict[str, Any]) -> dict[str, Any]:
+        if path == "playlistItems":
+            seen_parts.append(str(params["part"]))
+            return {
+                "pageInfo": {"totalResults": 2},
+                "items": [
+                    {
+                        "snippet": {"publishedAt": "2026-06-10T12:00:00Z"},
+                        "contentDetails": {"videoId": "vid_newer"},
+                    },
+                    {
+                        "snippet": {"publishedAt": "2026-05-01T08:30:00Z"},
+                        "contentDetails": {"videoId": "vid_older"},
+                    },
+                ],
+            }
+        assert path == "videos"
+        return {
+            "items": [
+                {
+                    "id": "vid_newer",
+                    "snippet": {"title": "Newer", "channelTitle": "Band", "categoryId": "10"},
+                    "contentDetails": {"duration": "PT3M00S"},
+                    "status": {"embeddable": True, "privacyStatus": "public"},
+                },
+                {
+                    "id": "vid_older",
+                    "snippet": {"title": "Older", "channelTitle": "Band", "categoryId": "10"},
+                    "contentDetails": {"duration": "PT3M10S"},
+                    "status": {"embeddable": True, "privacyStatus": "public"},
+                },
+            ]
+        }
+
+    monkeypatch.setattr(api, "_get", fake_get)
+
+    # Legacy video-id-only marker triggers a one-time full backfill of timestamps
+    items, marker, total, is_full = api.sync_liked_tracks(
+        known_latest_added_at="vid_newer",
+        known_total=2,
+    )
+    assert seen_parts == ["snippet,contentDetails"]
+    assert is_full is True
+    assert total == 2
+    assert marker == "vid_newer|2026-06-10T12:00:00Z"
+    assert [(t.service_id, ts) for t, ts in items] == [
+        ("vid_newer", "2026-06-10T12:00:00Z"),
+        ("vid_older", "2026-05-01T08:30:00Z"),
+    ]
+
+    # Subsequent call with composite marker hits fast-path (no videos call)
+    items2, marker2, total2, is_full2 = api.sync_liked_tracks(
+        known_latest_added_at=marker,
+        known_total=2,
+    )
+    assert items2 == []
+    assert marker2 == marker
+    assert total2 == 2
+    assert is_full2 is False
+
+
 def test_playlist_filters_non_music_and_shorts(monkeypatch) -> None:
     yt_api_mod._shorts_cache.clear()
     api = YouTubeDataApi({"refresh_token": "rt"}, client_id="cid", client_secret="sec")

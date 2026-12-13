@@ -247,13 +247,16 @@ class YouTubeDataApi:
     ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
         """Incrementally sync YouTube Music 'Liked Music' (`LM`) playlist, excluding Shorts.
 
-        Stores the top liked `video_id` in `latest_added_at` so subsequent checks only need
-        1 API call when the top liked video and `totalResults` are unchanged.
+        Requests `snippet,contentDetails` (same 1 quota unit as `contentDetails`) so each
+        liked video carries its playlist addition timestamp (`snippet.publishedAt`).
+        Stores `"{video_id}|{publishedAt}"` (or `video_id` if timestamp is absent) in
+        `latest_added_at` so subsequent checks only need 1 API call when unchanged, while
+        legacy video-id-only markers trigger a one-time backfill of timestamps.
         """
         try:
             first_page = self._get(
                 "playlistItems",
-                {"part": "contentDetails", "playlistId": "LM", "maxResults": _PAGE_SIZE},
+                {"part": "snippet,contentDetails", "playlistId": "LM", "maxResults": _PAGE_SIZE},
             )
         except YouTubeDataApiError as e:
             if "playlistNotFound" in str(e) or "404" in str(e):
@@ -263,29 +266,45 @@ class YouTubeDataApi:
         first_items = first_page.get("items") or []
         page_info = first_page.get("pageInfo") or {}
         remote_total = page_info.get("totalResults") if isinstance(page_info.get("totalResults"), int) else None
-        first_vid = (
-            str((first_items[0].get("contentDetails") or {}).get("videoId"))
-            if first_items
-            and isinstance(first_items[0], dict)
-            and isinstance((first_items[0].get("contentDetails") or {}).get("videoId"), str)
-            else None
+        first_vid: str | None = None
+        first_published_at: str | None = None
+        if first_items and isinstance(first_items[0], dict):
+            raw_vid = (first_items[0].get("contentDetails") or {}).get("videoId")
+            if isinstance(raw_vid, str):
+                first_vid = raw_vid
+            raw_pub = (first_items[0].get("snippet") or {}).get("publishedAt")
+            if isinstance(raw_pub, str) and raw_pub.strip():
+                first_published_at = raw_pub.strip()
+
+        first_marker = (
+            f"{first_vid}|{first_published_at}"
+            if first_vid and first_published_at
+            else first_vid
         )
 
-        # Fast-path: top liked track and total count unchanged
+        # Fast-path: top liked track (with timestamp format) and total count unchanged
         if (
             known_latest_added_at
-            and first_vid == known_latest_added_at
+            and first_marker == known_latest_added_at
             and remote_total is not None
             and remote_total == known_total
         ):
             return ([], known_latest_added_at, remote_total, False)
 
+        # If timestamps are now available but the stored marker predates timestamps,
+        # perform a full sync once so existing rows get their `added_at` backfilled.
+        needs_timestamp_backfill = bool(
+            first_published_at and known_latest_added_at and "|" not in known_latest_added_at
+        )
+        known_vid = known_latest_added_at.split("|", 1)[0] if known_latest_added_at else None
         is_incremental = bool(
-            known_latest_added_at
+            known_vid
+            and not needs_timestamp_backfill
             and (known_total is None or remote_total is None or remote_total >= known_total)
         )
 
         new_video_ids: list[str] = []
+        added_at_by_vid: dict[str, str | None] = {}
         page: dict[str, Any] = first_page
         pages_scanned = 0
         while True:
@@ -298,10 +317,13 @@ class YouTubeDataApi:
                 vid = (entry.get("contentDetails") or {}).get("videoId")
                 if not isinstance(vid, str):
                     continue
-                if is_incremental and known_latest_added_at and vid == known_latest_added_at:
+                if is_incremental and known_vid and vid == known_vid:
                     reached_known = True
                     break
+                raw_pub = (entry.get("snippet") or {}).get("publishedAt")
+                pub_at = raw_pub.strip() if isinstance(raw_pub, str) and raw_pub.strip() else None
                 new_video_ids.append(vid)
+                added_at_by_vid.setdefault(vid, pub_at)
                 if len(new_video_ids) >= max_items:
                     break
 
@@ -311,7 +333,7 @@ class YouTubeDataApi:
             page = self._get(
                 "playlistItems",
                 {
-                    "part": "contentDetails",
+                    "part": "snippet,contentDetails",
                     "playlistId": "LM",
                     "maxResults": _PAGE_SIZE,
                     "pageToken": page_token,
@@ -320,7 +342,7 @@ class YouTubeDataApi:
 
         videos = self._filter_out_shorts(self._videos(new_video_ids))
         collected: list[tuple[TrackDTO, str | None]] = [
-            (track, None)
+            (track, added_at_by_vid.get(track.service_id))
             for video in videos
             if (track := _video_to_track(video)) is not None
         ]
@@ -333,7 +355,7 @@ class YouTubeDataApi:
             len(collected),
             remote_total,
         )
-        return (collected[:max_items], first_vid, remote_total, not is_incremental)
+        return (collected[:max_items], first_marker, remote_total, not is_incremental)
 
     def playlist(self, playlist_id: str, limit: int | None = 200) -> PlaylistDTO | None:
         meta = self._get("playlists", {"part": "snippet,contentDetails", "id": playlist_id, "maxResults": 1})
