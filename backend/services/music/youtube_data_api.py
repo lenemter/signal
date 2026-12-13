@@ -7,7 +7,14 @@ from typing import Any
 
 import httpx
 
-from .dto import FavoriteSyncResult, PlaybackDTO, PlaybackKind, PlaylistDTO, Service, TrackDTO
+from .dto import (
+    FavoriteSyncResult,
+    PlaybackDTO,
+    PlaybackKind,
+    PlaylistDTO,
+    Service,
+    TrackDTO,
+)
 
 log = logging.getLogger(__name__)
 
