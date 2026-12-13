@@ -362,10 +362,11 @@ def test_sync_user_favorites_extracts_date_and_supports_incremental(adapter):
         res = adapter.sync_user_favorites(account_id="222")
 
     assert res is not None
-    items, marker, total, is_full = res
+    items, latest_id, latest_added, total, is_full = res
     assert is_full is True
     assert total == 2
-    assert marker == "222_202|2026-05-28T20:26:40+00:00"
+    assert latest_id == "222_202"
+    assert latest_added == "2026-05-28T20:26:40+00:00"
     assert [(t.service_id, ts) for t, ts in items] == [
         ("222_202", "2026-05-28T20:26:40+00:00"),
         ("222_201", "2026-02-02T02:40:00+00:00"),
@@ -375,11 +376,12 @@ def test_sync_user_favorites_extracts_date_and_supports_incremental(adapter):
     with patch("services.music.vk.make_request") as mock_req:
         mock_req.return_value = SimpleNamespace(data={"count": 2, "items": raw_items})
         res2 = adapter.sync_user_favorites(
-            known_latest_added_at=marker,
+            known_latest_track_id=latest_id,
+            known_latest_added_at=latest_added,
             known_total=2,
             account_id="222",
         )
-    assert res2 == ([], marker, 2, False)
+    assert res2 == ([], latest_id, latest_added, 2, False)
 
     # Incremental sync when a new track is added
     newest = {
@@ -394,15 +396,17 @@ def test_sync_user_favorites_extracts_date_and_supports_incremental(adapter):
     with patch("services.music.vk.make_request") as mock_req:
         mock_req.return_value = SimpleNamespace(data={"count": 3, "items": [newest, *raw_items]})
         res3 = adapter.sync_user_favorites(
-            known_latest_added_at=marker,
+            known_latest_track_id=latest_id,
+            known_latest_added_at=latest_added,
             known_total=2,
             account_id="222",
         )
     assert res3 is not None
-    items3, marker3, total3, is_full3 = res3
+    items3, latest_id3, latest_added3, total3, is_full3 = res3
     assert is_full3 is False
     assert total3 == 3
-    assert marker3 == "222_203|2026-07-25T17:20:00+00:00"
+    assert latest_id3 == "222_203"
+    assert latest_added3 == "2026-07-25T17:20:00+00:00"
     assert [(t.service_id, ts) for t, ts in items3] == [
         ("222_203", "2026-07-25T17:20:00+00:00"),
     ]

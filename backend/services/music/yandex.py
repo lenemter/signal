@@ -29,6 +29,7 @@ from .dto import (
     ArtistDTO,
     ArtistProfileDTO,
     ErrorKind,
+    FavoriteSyncResult,
     PlaybackDTO,
     PlaybackKind,
     PlaylistDTO,
@@ -446,40 +447,38 @@ class YandexMusicAdapter(BaseMusicAdapter):
         known_latest_added_at: str | None = None,
         known_total: int | None = None,
         max_items: int = 500,
-    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
+        *,
+        known_latest_track_id: str | None = None,
+    ) -> FavoriteSyncResult:
         """Incrementally sync Yandex Music liked tracks with `TrackShort.timestamp`."""
         with _translate_errors():
             likes = self._client.users_likes_tracks()
             short_tracks = list(getattr(likes, "tracks", None) or []) if likes else []
             if not short_tracks:
-                return ([], None, 0, True)
+                return FavoriteSyncResult([], None, None, 0, True)
 
             remote_total = len(short_tracks)
 
-            def _short_info(short: Any) -> tuple[str, str | None]:
-                tid = str(getattr(short, "track_id", None) or getattr(short, "id", "") or "")
+            def _short_info(short: Any) -> tuple[str | None, str | None]:
+                raw_tid = getattr(short, "track_id", None) or getattr(short, "id", None)
+                tid = str(raw_tid) if raw_tid else None
                 raw_ts = getattr(short, "timestamp", None)
                 ts = str(raw_ts).strip() if raw_ts else None
                 return tid, ts
 
             first_tid, first_ts = _short_info(short_tracks[0])
-            first_marker = (
-                f"{first_tid}|{first_ts}" if first_tid and first_ts else (first_tid or None)
-            )
 
-            # Fast-path: top liked track and total count unchanged
+            # Fast-path: top liked track, its timestamp, and total count unchanged
             if (
-                known_latest_added_at
-                and first_marker == known_latest_added_at
+                known_latest_track_id
+                and first_tid == known_latest_track_id
+                and first_ts == known_latest_added_at
                 and remote_total == known_total
             ):
-                return ([], known_latest_added_at, remote_total, False)
+                return FavoriteSyncResult([], first_tid, first_ts, remote_total, False)
 
-            known_tid = (
-                known_latest_added_at.split("|", 1)[0] if known_latest_added_at else None
-            )
             is_incremental = bool(
-                known_tid and (known_total is None or remote_total >= known_total)
+                known_latest_track_id and (known_total is None or remote_total >= known_total)
             )
 
             target_shorts: list[tuple[Any, str, str | None]] = []
@@ -487,7 +486,7 @@ class YandexMusicAdapter(BaseMusicAdapter):
                 tid, ts = _short_info(short)
                 if not tid:
                     continue
-                if is_incremental and known_tid and tid == known_tid:
+                if is_incremental and known_latest_track_id and tid == known_latest_track_id:
                     break
                 target_shorts.append((short, tid, ts))
                 if len(target_shorts) >= max_items:
@@ -515,7 +514,13 @@ class YandexMusicAdapter(BaseMusicAdapter):
                     )
                     collected.append((dto, added_at))
 
-            return (collected[:max_items], first_marker, remote_total, not is_incremental)
+            return FavoriteSyncResult(
+                collected[:max_items],
+                first_tid,
+                first_ts,
+                remote_total,
+                not is_incremental,
+            )
 
     def get_similar_tracks(
         self,

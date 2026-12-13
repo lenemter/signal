@@ -91,7 +91,7 @@ def test_liked_tracks_returns_empty_when_lm_missing(monkeypatch) -> None:
     monkeypatch.setattr(api, "_get", fake_get)
 
     assert api.liked_tracks(limit=10) == []
-    assert api.sync_liked_tracks() == ([], None, 0, True)
+    assert api.sync_liked_tracks() == ([], None, None, 0, True)
 
 
 def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
@@ -110,12 +110,13 @@ def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(api, "_get", fake_get_fast)
-    items, marker, total, is_full = api.sync_liked_tracks(
-        known_latest_added_at="vid_old",
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks(
+        known_latest_track_id="vid_old",
         known_total=64,
     )
     assert items == []
-    assert marker == "vid_old"
+    assert latest_id == "vid_old"
+    assert latest_added is None
     assert total == 64
     assert is_full is False
     assert calls_fast == ["playlistItems"]
@@ -151,17 +152,18 @@ def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(api, "_get", fake_get_inc)
-    items, marker, total, is_full = api.sync_liked_tracks(
-        known_latest_added_at="vid_old",
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks(
+        known_latest_track_id="vid_old",
         known_total=64,
     )
     assert [t.service_id for t, _ in items] == ["vid_new_song"]
-    assert marker == "vid_new_short"
+    assert latest_id == "vid_new_short"
+    assert latest_added is None
     assert total == 66
     assert is_full is False
 
 
-def test_sync_liked_tracks_captures_published_at_and_backfills_legacy_marker(monkeypatch) -> None:
+def test_sync_liked_tracks_captures_published_at_separately(monkeypatch) -> None:
     yt_api_mod._shorts_cache.clear()
     api = YouTubeDataApi({"refresh_token": "rt"}, client_id="cid", client_secret="sec")
     monkeypatch.setattr(api, "_is_short_video", lambda vid, client=None: False)
@@ -204,27 +206,27 @@ def test_sync_liked_tracks_captures_published_at_and_backfills_legacy_marker(mon
 
     monkeypatch.setattr(api, "_get", fake_get)
 
-    # Legacy video-id-only marker triggers a one-time full backfill of timestamps
-    items, marker, total, is_full = api.sync_liked_tracks(
-        known_latest_added_at="vid_newer",
-        known_total=2,
-    )
+    # Full sync populates separate latest_track_id and latest_added_at
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks()
     assert seen_parts == ["snippet,contentDetails"]
     assert is_full is True
     assert total == 2
-    assert marker == "vid_newer|2026-06-10T12:00:00Z"
+    assert latest_id == "vid_newer"
+    assert latest_added == "2026-06-10T12:00:00Z"
     assert [(t.service_id, ts) for t, ts in items] == [
         ("vid_newer", "2026-06-10T12:00:00Z"),
         ("vid_older", "2026-05-01T08:30:00Z"),
     ]
 
-    # Subsequent call with composite marker hits fast-path (no videos call)
-    items2, marker2, total2, is_full2 = api.sync_liked_tracks(
-        known_latest_added_at=marker,
+    # Subsequent call with matching track_id, added_at, and total hits fast-path
+    items2, latest_id2, latest_added2, total2, is_full2 = api.sync_liked_tracks(
+        known_latest_track_id=latest_id,
+        known_latest_added_at=latest_added,
         known_total=2,
     )
     assert items2 == []
-    assert marker2 == marker
+    assert latest_id2 == "vid_newer"
+    assert latest_added2 == "2026-06-10T12:00:00Z"
     assert total2 == 2
     assert is_full2 is False
 

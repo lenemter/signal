@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from .dto import PlaybackDTO, PlaybackKind, PlaylistDTO, Service, TrackDTO
+from .dto import FavoriteSyncResult, PlaybackDTO, PlaybackKind, PlaylistDTO, Service, TrackDTO
 
 log = logging.getLogger(__name__)
 
@@ -244,14 +244,13 @@ class YouTubeDataApi:
         known_latest_added_at: str | None = None,
         known_total: int | None = None,
         max_items: int = 5000,
-    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
+        *,
+        known_latest_track_id: str | None = None,
+    ) -> FavoriteSyncResult:
         """Incrementally sync YouTube Music 'Liked Music' (`LM`) playlist, excluding Shorts.
 
         Requests `snippet,contentDetails` (same 1 quota unit as `contentDetails`) so each
         liked video carries its playlist addition timestamp (`snippet.publishedAt`).
-        Stores `"{video_id}|{publishedAt}"` (or `video_id` if timestamp is absent) in
-        `latest_added_at` so subsequent checks only need 1 API call when unchanged, while
-        legacy video-id-only markers trigger a one-time backfill of timestamps.
         """
         try:
             first_page = self._get(
@@ -260,7 +259,7 @@ class YouTubeDataApi:
             )
         except YouTubeDataApiError as e:
             if "playlistNotFound" in str(e) or "404" in str(e):
-                return ([], None, 0, True)
+                return FavoriteSyncResult([], None, None, 0, True)
             raise
 
         first_items = first_page.get("items") or []
@@ -276,30 +275,18 @@ class YouTubeDataApi:
             if isinstance(raw_pub, str) and raw_pub.strip():
                 first_published_at = raw_pub.strip()
 
-        first_marker = (
-            f"{first_vid}|{first_published_at}"
-            if first_vid and first_published_at
-            else first_vid
-        )
-
-        # Fast-path: top liked track (with timestamp format) and total count unchanged
+        # Fast-path: top liked track, its timestamp, and total count unchanged
         if (
-            known_latest_added_at
-            and first_marker == known_latest_added_at
+            known_latest_track_id
+            and first_vid == known_latest_track_id
+            and first_published_at == known_latest_added_at
             and remote_total is not None
             and remote_total == known_total
         ):
-            return ([], known_latest_added_at, remote_total, False)
+            return FavoriteSyncResult([], first_vid, first_published_at, remote_total, False)
 
-        # If timestamps are now available but the stored marker predates timestamps,
-        # perform a full sync once so existing rows get their `added_at` backfilled.
-        needs_timestamp_backfill = bool(
-            first_published_at and known_latest_added_at and "|" not in known_latest_added_at
-        )
-        known_vid = known_latest_added_at.split("|", 1)[0] if known_latest_added_at else None
         is_incremental = bool(
-            known_vid
-            and not needs_timestamp_backfill
+            known_latest_track_id
             and (known_total is None or remote_total is None or remote_total >= known_total)
         )
 
@@ -317,7 +304,7 @@ class YouTubeDataApi:
                 vid = (entry.get("contentDetails") or {}).get("videoId")
                 if not isinstance(vid, str):
                     continue
-                if is_incremental and known_vid and vid == known_vid:
+                if is_incremental and known_latest_track_id and vid == known_latest_track_id:
                     reached_known = True
                     break
                 raw_pub = (entry.get("snippet") or {}).get("publishedAt")
@@ -355,7 +342,13 @@ class YouTubeDataApi:
             len(collected),
             remote_total,
         )
-        return (collected[:max_items], first_marker, remote_total, not is_incremental)
+        return FavoriteSyncResult(
+            collected[:max_items],
+            first_vid,
+            first_published_at,
+            remote_total,
+            not is_incremental,
+        )
 
     def playlist(self, playlist_id: str, limit: int | None = 200) -> PlaylistDTO | None:
         meta = self._get("playlists", {"part": "snippet,contentDetails", "id": playlist_id, "maxResults": 1})

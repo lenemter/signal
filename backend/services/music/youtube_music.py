@@ -27,6 +27,7 @@ from .dto import (
     ArtistDTO,
     ArtistProfileDTO,
     ErrorKind,
+    FavoriteSyncResult,
     PlaybackDTO,
     PlaybackKind,
     PlaylistDTO,
@@ -648,7 +649,9 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
         known_latest_added_at: str | None = None,
         known_total: int | None = None,
         max_items: int = 500,
-    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool] | None:
+        *,
+        known_latest_track_id: str | None = None,
+    ) -> FavoriteSyncResult | None:
         if self._data_api is None:
             return None
         with _translate_errors():
@@ -656,6 +659,7 @@ class YouTubeMusicAdapter(BaseMusicAdapter):
                 known_latest_added_at=known_latest_added_at,
                 known_total=known_total,
                 max_items=max_items,
+                known_latest_track_id=known_latest_track_id,
             )
 
     def get_similar_tracks(

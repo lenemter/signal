@@ -1,6 +1,6 @@
 import zlib
 from enum import Enum, StrEnum
-from typing import Any, Self
+from typing import Any, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -265,3 +265,11 @@ class SearchResultDTO(BaseModel):
     playlists: tuple[PlaylistDTO, ...] = ()
     errors: tuple[ServiceErrorDTO, ...] = ()
     has_more: bool = False
+
+
+class FavoriteSyncResult(NamedTuple):
+    items: list[tuple[TrackDTO, str | None]]
+    latest_track_id: str | None
+    latest_added_at: str | None
+    remote_total: int | None
+    is_full_sync: bool

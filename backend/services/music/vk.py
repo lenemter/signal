@@ -28,6 +28,7 @@ from .dto import (
     AlbumDTO,
     ArtistDTO,
     ErrorKind,
+    FavoriteSyncResult,
     PlaylistDTO,
     SearchResultDTO,
     SearchType,
@@ -415,8 +416,9 @@ class VkMusicAdapter(BaseMusicAdapter):
         known_total: int | None = None,
         max_items: int = 500,
         *,
+        known_latest_track_id: str | None = None,
         account_id: str | None = None,
-    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool] | None:
+    ) -> FavoriteSyncResult | None:
         """Incrementally sync VK user audio tracks, preserving the raw `date` timestamp."""
         owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
         if not owner_id:
@@ -426,7 +428,7 @@ class VkMusicAdapter(BaseMusicAdapter):
         first_items = first_page.get("items") or []
         remote_total = first_page.get("count") if isinstance(first_page.get("count"), int) else None
         if not first_items:
-            return ([], None, remote_total or 0, True)
+            return FavoriteSyncResult([], None, None, remote_total or 0, True)
 
         first_ref: str | None = None
         first_added_at: str | None = None
@@ -437,24 +439,18 @@ class VkMusicAdapter(BaseMusicAdapter):
                 first_ref = _audio_ref(oid, aid)
             first_added_at = _vk_date_to_iso(first_items[0].get("date"))
 
-        first_marker = (
-            f"{first_ref}|{first_added_at}"
-            if first_ref and first_added_at
-            else first_ref
-        )
-
-        # Fast-path: top track and total count unchanged
+        # Fast-path: top track, its timestamp, and total count unchanged
         if (
-            known_latest_added_at
-            and first_marker == known_latest_added_at
+            known_latest_track_id
+            and first_ref == known_latest_track_id
+            and first_added_at == known_latest_added_at
             and remote_total is not None
             and remote_total == known_total
         ):
-            return ([], known_latest_added_at, remote_total, False)
+            return FavoriteSyncResult([], first_ref, first_added_at, remote_total, False)
 
-        known_ref = known_latest_added_at.split("|", 1)[0] if known_latest_added_at else None
         is_incremental = bool(
-            known_ref
+            known_latest_track_id
             and (known_total is None or remote_total is None or remote_total >= known_total)
         )
 
@@ -472,7 +468,7 @@ class VkMusicAdapter(BaseMusicAdapter):
                 oid = item.get("owner_id")
                 aid = item.get("id")
                 ref = _audio_ref(oid, aid) if oid and aid else None
-                if is_incremental and known_ref and ref == known_ref:
+                if is_incremental and known_latest_track_id and ref == known_latest_track_id:
                     reached_known = True
                     break
                 try:
@@ -495,7 +491,13 @@ class VkMusicAdapter(BaseMusicAdapter):
                 offset=offset,
             )
 
-        return (collected[:max_items], first_marker, remote_total, not is_incremental)
+        return FavoriteSyncResult(
+            collected[:max_items],
+            first_ref,
+            first_added_at,
+            remote_total,
+            not is_incremental,
+        )
 
     def get_similar_tracks(
         self,
