@@ -328,3 +328,81 @@ def test_get_album(adapter, vk):
     assert alb.title == "VK Album"
     assert alb.tracks is not None
     assert len(alb.tracks) == 1
+
+
+def test_sync_user_favorites_without_account_id(adapter):
+    assert adapter.sync_user_favorites(account_id=None) is None
+    assert adapter.sync_user_favorites(account_id="abc") is None
+
+
+def test_sync_user_favorites_extracts_date_and_supports_incremental(adapter):
+    raw_items = [
+        {
+            "id": 202,
+            "owner_id": 222,
+            "title": "Newer VK",
+            "artist": "Artist A",
+            "duration": 200,
+            "url": "https://cdn.test/202.mp3",
+            "date": 1780000000,
+        },
+        {
+            "id": 201,
+            "owner_id": 222,
+            "title": "Older VK",
+            "artist": "Artist B",
+            "duration": 180,
+            "url": "https://cdn.test/201.mp3",
+            "date": 1770000000,
+        },
+    ]
+
+    with patch("services.music.vk.make_request") as mock_req:
+        mock_req.return_value = SimpleNamespace(data={"count": 2, "items": raw_items})
+        res = adapter.sync_user_favorites(account_id="222")
+
+    assert res is not None
+    items, marker, total, is_full = res
+    assert is_full is True
+    assert total == 2
+    assert marker == "222_202|2026-05-28T20:26:40+00:00"
+    assert [(t.service_id, ts) for t, ts in items] == [
+        ("222_202", "2026-05-28T20:26:40+00:00"),
+        ("222_201", "2026-02-02T02:40:00+00:00"),
+    ]
+
+    # Fast-path when unchanged
+    with patch("services.music.vk.make_request") as mock_req:
+        mock_req.return_value = SimpleNamespace(data={"count": 2, "items": raw_items})
+        res2 = adapter.sync_user_favorites(
+            known_latest_added_at=marker,
+            known_total=2,
+            account_id="222",
+        )
+    assert res2 == ([], marker, 2, False)
+
+    # Incremental sync when a new track is added
+    newest = {
+        "id": 203,
+        "owner_id": 222,
+        "title": "Brand New VK",
+        "artist": "Artist C",
+        "duration": 210,
+        "url": "https://cdn.test/203.mp3",
+        "date": 1785000000,
+    }
+    with patch("services.music.vk.make_request") as mock_req:
+        mock_req.return_value = SimpleNamespace(data={"count": 3, "items": [newest, *raw_items]})
+        res3 = adapter.sync_user_favorites(
+            known_latest_added_at=marker,
+            known_total=2,
+            account_id="222",
+        )
+    assert res3 is not None
+    items3, marker3, total3, is_full3 = res3
+    assert is_full3 is False
+    assert total3 == 3
+    assert marker3 == "222_203|2026-07-25T17:20:00+00:00"
+    assert [(t.service_id, ts) for t, ts in items3] == [
+        ("222_203", "2026-07-25T17:20:00+00:00"),
+    ]
