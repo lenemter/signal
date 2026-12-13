@@ -930,5 +930,125 @@ def test_album_and_playlist_tracks_pagination(client: TestClient):
         assert [t["service_id"] for t in data["tracks"]] == ["tr_3", "tr_4"]
 
 
+def test_me_liked_sorted_chronologically_across_services(client: TestClient):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlmodel import select
+
+    from app.models.like import UserLike, UserServiceFavorite, UserServiceFavoriteSync
+    from app.models.service_account import UserServiceAccount
+    from app.models.user import User
+    from services.music.dto import Service
+    from tests.conftest import TestAsyncSessionLocal
+
+    email = "chrono_likes@example.com"
+    password = "SecurePassword123!"
+    client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "Chrono"})
+    token = client.post("/api/auth/token", json={"email": email, "password": password}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    async def _seed():
+        now = datetime.now(UTC)
+        async with TestAsyncSessionLocal() as session:
+            user = (await session.exec(select(User).where(User.email == email))).first()
+            assert user is not None and user.id is not None
+            uid = user.id
+
+            for svc in (Service.SPOTIFY, Service.YOUTUBE, Service.YANDEX, Service.VK):
+                session.add(
+                    UserServiceAccount(
+                        user_id=uid,
+                        service=svc,
+                        token="tok",
+                        account_id="12345",
+                        is_active=True,
+                    )
+                )
+                session.add(
+                    UserServiceFavoriteSync(
+                        user_id=uid,
+                        service=svc,
+                        latest_added_at="marker",
+                        remote_total=2,
+                        synced_at=now,
+                    )
+                )
+
+            # Local like at t=4 (middle)
+            session.add(
+                UserLike(
+                    user_id=uid,
+                    service=Service.YANDEX,
+                    service_id="local_mid",
+                    title="Local Mid",
+                    artist="Artist",
+                    duration=180,
+                    created_at=datetime(2026, 6, 4, 12, 0, tzinfo=UTC),
+                )
+            )
+            # Duplicate of spotify track liked locally MORE recently (t=7)
+            session.add(
+                UserLike(
+                    user_id=uid,
+                    service=Service.SPOTIFY,
+                    service_id="sp_dup",
+                    title="Spotify Dup",
+                    artist="Artist",
+                    duration=180,
+                    created_at=datetime(2026, 6, 7, 12, 0, tzinfo=UTC),
+                )
+            )
+
+            # Service favorites with interleaved timestamps + one undated track
+            favorites = [
+                (Service.SPOTIFY, "sp_dup", "2026-06-01T10:00:00Z", 0),
+                (Service.SPOTIFY, "sp_old", "2026-06-02T10:00:00Z", 1),
+                (Service.YOUTUBE, "yt_new", "2026-06-06T10:00:00Z", 0),
+                (Service.YOUTUBE, "yt_undated", None, 1),
+                (Service.YANDEX, "ym_mid", "2026-06-05T10:00:00+00:00", 0),
+                (Service.VK, "222_333", "2026-06-03T10:00:00+00:00", 0),
+            ]
+            for svc, sid, added_at, pos in favorites:
+                session.add(
+                    UserServiceFavorite(
+                        user_id=uid,
+                        service=svc,
+                        service_id=sid,
+                        title=sid,
+                        artist="Artist",
+                        duration=180,
+                        added_at=added_at,
+                        position=pos,
+                        unliked=False,
+                    )
+                )
+            await session.commit()
+
+    asyncio.run(_seed())
+
+    resp = client.get("/api/music/me/liked?limit=20", headers=headers)
+    assert resp.status_code == 200
+    keys = [t["track_key"] for t in resp.json()]
+    assert keys == [
+        "spotify:sp_dup",      # 2026-06-07 (local like newer than service added_at)
+        "youtube:yt_new",      # 2026-06-06
+        "yandex:ym_mid",       # 2026-06-05
+        "yandex:local_mid",    # 2026-06-04
+        "vk:222_333",          # 2026-06-03
+        "spotify:sp_old",      # 2026-06-02
+        "youtube:yt_undated",  # None -> placed at the end
+    ]
+
+    # Pagination slices after global chronological sort
+    page = client.get("/api/music/me/liked?offset=2&limit=3", headers=headers)
+    assert page.status_code == 200
+    assert [t["track_key"] for t in page.json()] == [
+        "yandex:ym_mid",
+        "yandex:local_mid",
+        "vk:222_333",
+    ]
+
+
 
 

@@ -437,11 +437,37 @@ async def get_my_favorites(
     )
 
 
+_CACHED_FAVORITES_SERVICES = (
+    Service.SPOTIFY,
+    Service.YOUTUBE,
+    Service.YANDEX,
+    Service.VK,
+)
+
+
+def _parse_liked_at(value: datetime | str | None) -> datetime | None:
+    """Normalize a like timestamp (`datetime` or ISO-8601 string) to timezone-aware UTC."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
 async def _sync_cached_service_favorites(
     db: AsyncSession,
     user_id: int,
     account: SimpleNamespace,
-) -> list[TrackRead] | None:
+) -> list[tuple[TrackRead, str | None]] | None:
     """Incrementally sync favorites for services supporting `sync_user_favorites` into local DB."""
     service = account.service
     sync_stmt = select(UserServiceFavoriteSync).where(
@@ -469,11 +495,15 @@ async def _sync_cached_service_favorites(
             return None
         try:
             max_sync_items = 5000 if service == Service.YOUTUBE else 500
+            sync_kwargs: dict[str, Any] = {}
+            if service == Service.VK:
+                sync_kwargs["account_id"] = getattr(account, "account_id", None)
             sync_result = await asyncio.to_thread(
                 sync_fn,
                 sync_row.latest_added_at if sync_row else None,
                 sync_row.remote_total if sync_row else None,
                 max_sync_items,
+                **sync_kwargs,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
@@ -581,7 +611,8 @@ async def _sync_cached_service_favorites(
             )
         ).all()
     )
-    return await build_tracks_from_records(db, user_id, fav_rows, force_liked=True)
+    tracks = await build_tracks_from_records(db, user_id, fav_rows, force_liked=True)
+    return [(tr, row.added_at) for tr, row in zip(tracks, fav_rows, strict=False)]
 
 
 @router.get("/me/liked", response_model=list[TrackRead])
@@ -591,7 +622,7 @@ async def get_my_liked(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
 ) -> list[TrackRead]:
-    """Retrieve unified list of liked tracks: local site likes + connected services favorites, without duplicates."""
+    """Retrieve unified list of liked tracks sorted by like timestamp (newest first), without duplicates."""
     stmt = (
         select(UserLike)
         .where(UserLike.user_id == current_user.id)
@@ -601,10 +632,25 @@ async def get_my_liked(
     local_likes = list(res.all())
 
     assert current_user.id is not None
-    merged_tracks = await build_tracks_from_records(
+    local_tracks = await build_tracks_from_records(
         db, current_user.id, local_likes, force_liked=True
     )
-    seen_keys: set[str] = {t.track_key for t in merged_tracks}
+
+    merged_items: list[tuple[TrackRead, datetime | None, int]] = []
+    idx_by_key: dict[str, int] = {}
+
+    def _add_liked(track: TrackRead, liked_at: datetime | None) -> None:
+        existing_idx = idx_by_key.get(track.track_key)
+        if existing_idx is not None:
+            existing_track, existing_dt, existing_order = merged_items[existing_idx]
+            if liked_at is not None and (existing_dt is None or liked_at > existing_dt):
+                merged_items[existing_idx] = (existing_track, liked_at, existing_order)
+            return
+        idx_by_key[track.track_key] = len(merged_items)
+        merged_items.append((track, liked_at, len(merged_items)))
+
+    for tr, like_row in zip(local_tracks, local_likes, strict=False):
+        _add_liked(tr, _parse_liked_at(like_row.created_at))
 
     stmt_acc = select(UserServiceAccount).where(
         UserServiceAccount.user_id == current_user.id,
@@ -615,15 +661,13 @@ async def get_my_liked(
 
     non_cached_accounts: list[SimpleNamespace] = []
     for acc in accounts:
-        if acc.service in (Service.SPOTIFY, Service.YOUTUBE):
+        if acc.service in _CACHED_FAVORITES_SERVICES:
             synced_tracks = await _sync_cached_service_favorites(
                 db, current_user.id, acc
             )
             if synced_tracks is not None:
-                for tr in synced_tracks:
-                    if tr.track_key not in seen_keys:
-                        seen_keys.add(tr.track_key)
-                        merged_tracks.append(tr)
+                for tr, added_at in synced_tracks:
+                    _add_liked(tr, _parse_liked_at(added_at))
                 continue
         non_cached_accounts.append(acc)
 
@@ -669,13 +713,19 @@ async def get_my_liked(
             if (t.service.value, t.service_id) in unliked_keys:
                 continue
             key = f"{t.service.value}:{t.service_id}"
-            if key not in seen_keys:
-                seen_keys.add(key)
+            if key not in idx_by_key:
                 t_dict = t.to_frontend_dict()
                 t_dict["liked"] = True
-                merged_tracks.append(TrackRead(**t_dict))
+                _add_liked(TrackRead(**t_dict), None)
 
-    return merged_tracks[offset : offset + limit]
+    merged_items.sort(
+        key=lambda item: (
+            0 if item[1] is not None else 1,
+            -item[1].timestamp() if item[1] is not None else 0.0,
+            item[2],
+        )
+    )
+    return [tr for tr, _, _ in merged_items[offset : offset + limit]]
 
 
 @router.put("/tracks/{service}/{service_id}/like", response_model=TrackRead)
