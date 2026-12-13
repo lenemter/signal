@@ -969,7 +969,8 @@ def test_me_liked_sorted_chronologically_across_services(client: TestClient):
                     UserServiceFavoriteSync(
                         user_id=uid,
                         service=svc,
-                        latest_added_at="marker",
+                        latest_track_id="top_id",
+                        latest_added_at="2026-06-06T10:00:00Z",
                         remote_total=2,
                         synced_at=now,
                     )
