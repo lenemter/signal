@@ -313,11 +313,13 @@ def test_spotify_adapter_sync_user_favorites_incremental():
         },
     )
     adapter = SpotifyAdapter(token="tok", client=client)
-    items, latest, total, is_full = adapter.sync_user_favorites(
+    items, latest_id, latest, total, is_full = adapter.sync_user_favorites(
         known_latest_added_at="2026-12-01T10:00:00Z",
         known_total=10,
+        known_latest_track_id="t1",
     )
     assert items == []
+    assert latest_id == "t1"
     assert latest == "2026-12-01T10:00:00Z"
     assert total == 10
     assert is_full is False
@@ -336,11 +338,13 @@ def test_spotify_adapter_sync_user_favorites_incremental():
             "next": "https://api.spotify.com/v1/me/tracks?offset=50",
         },
     )
-    items, latest, total, is_full = adapter.sync_user_favorites(
+    items, latest_id, latest, total, is_full = adapter.sync_user_favorites(
         known_latest_added_at="2026-12-01T10:00:00Z",
         known_total=10,
+        known_latest_track_id="t1",
     )
     assert [t.service_id for t, _ in items] == ["t_new"]
+    assert latest_id == "t_new"
     assert latest == "2026-12-02T12:00:00Z"
     assert total == 11
     assert is_full is False

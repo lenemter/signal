@@ -326,10 +326,11 @@ def test_yandex_sync_user_favorites_full_fast_and_incremental(mock_client_cls):
     adapter = YandexMusicAdapter(token="tok")
 
     # 1. Full sync
-    items, marker, total, is_full = adapter.sync_user_favorites()
+    items, latest_id, latest_added, total, is_full = adapter.sync_user_favorites()
     assert is_full is True
     assert total == 2
-    assert marker == "101:10|2026-06-02T10:00:00+00:00"
+    assert latest_id == "101:10"
+    assert latest_added == "2026-06-02T10:00:00+00:00"
     assert [(t.service_id, ts) for t, ts in items] == [
         ("101:10", "2026-06-02T10:00:00+00:00"),
         ("102:20", "2026-06-01T10:00:00+00:00"),
@@ -338,12 +339,14 @@ def test_yandex_sync_user_favorites_full_fast_and_incremental(mock_client_cls):
 
     # 2. Fast-path when unchanged
     mock_client.tracks.reset_mock()
-    items2, marker2, total2, is_full2 = adapter.sync_user_favorites(
-        known_latest_added_at=marker,
+    items2, latest_id2, latest_added2, total2, is_full2 = adapter.sync_user_favorites(
+        known_latest_track_id=latest_id,
+        known_latest_added_at=latest_added,
         known_total=2,
     )
     assert items2 == []
-    assert marker2 == marker
+    assert latest_id2 == "101:10"
+    assert latest_added2 == "2026-06-02T10:00:00+00:00"
     assert total2 == 2
     assert is_full2 is False
     mock_client.tracks.assert_not_called()
@@ -353,13 +356,15 @@ def test_yandex_sync_user_favorites_full_fast_and_incremental(mock_client_cls):
     mock_likes.tracks = [s0, s1, s2]
     mock_client.tracks.return_value = [_make_track(100, 5, "Newest")]
 
-    items3, marker3, total3, is_full3 = adapter.sync_user_favorites(
-        known_latest_added_at=marker,
+    items3, latest_id3, latest_added3, total3, is_full3 = adapter.sync_user_favorites(
+        known_latest_track_id=latest_id,
+        known_latest_added_at=latest_added,
         known_total=2,
     )
     assert is_full3 is False
     assert total3 == 3
-    assert marker3 == "100:5|2026-06-03T12:00:00+00:00"
+    assert latest_id3 == "100:5"
+    assert latest_added3 == "2026-06-03T12:00:00+00:00"
     assert [(t.service_id, ts) for t, ts in items3] == [
         ("100:5", "2026-06-03T12:00:00+00:00"),
     ]
