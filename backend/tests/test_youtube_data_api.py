@@ -91,7 +91,7 @@ def test_liked_tracks_returns_empty_when_lm_missing(monkeypatch) -> None:
     monkeypatch.setattr(api, "_get", fake_get)
 
     assert api.liked_tracks(limit=10) == []
-    assert api.sync_liked_tracks() == ([], None, 0, True)
+    assert api.sync_liked_tracks() == ([], None, None, 0, True)
 
 
 def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
@@ -110,12 +110,13 @@ def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(api, "_get", fake_get_fast)
-    items, marker, total, is_full = api.sync_liked_tracks(
-        known_latest_added_at="vid_old",
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks(
+        known_latest_track_id="vid_old",
         known_total=64,
     )
     assert items == []
-    assert marker == "vid_old"
+    assert latest_id == "vid_old"
+    assert latest_added is None
     assert total == 64
     assert is_full is False
     assert calls_fast == ["playlistItems"]
@@ -151,14 +152,83 @@ def test_sync_liked_tracks_lm_fast_path_and_incremental(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(api, "_get", fake_get_inc)
-    items, marker, total, is_full = api.sync_liked_tracks(
-        known_latest_added_at="vid_old",
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks(
+        known_latest_track_id="vid_old",
         known_total=64,
     )
     assert [t.service_id for t, _ in items] == ["vid_new_song"]
-    assert marker == "vid_new_short"
+    assert latest_id == "vid_new_short"
+    assert latest_added is None
     assert total == 66
     assert is_full is False
+
+
+def test_sync_liked_tracks_captures_published_at_separately(monkeypatch) -> None:
+    yt_api_mod._shorts_cache.clear()
+    api = YouTubeDataApi({"refresh_token": "rt"}, client_id="cid", client_secret="sec")
+    monkeypatch.setattr(api, "_is_short_video", lambda vid, client=None: False)
+
+    seen_parts: list[str] = []
+
+    def fake_get(path: str, params: dict[str, Any]) -> dict[str, Any]:
+        if path == "playlistItems":
+            seen_parts.append(str(params["part"]))
+            return {
+                "pageInfo": {"totalResults": 2},
+                "items": [
+                    {
+                        "snippet": {"publishedAt": "2026-06-10T12:00:00Z"},
+                        "contentDetails": {"videoId": "vid_newer"},
+                    },
+                    {
+                        "snippet": {"publishedAt": "2026-05-01T08:30:00Z"},
+                        "contentDetails": {"videoId": "vid_older"},
+                    },
+                ],
+            }
+        assert path == "videos"
+        return {
+            "items": [
+                {
+                    "id": "vid_newer",
+                    "snippet": {"title": "Newer", "channelTitle": "Band", "categoryId": "10"},
+                    "contentDetails": {"duration": "PT3M00S"},
+                    "status": {"embeddable": True, "privacyStatus": "public"},
+                },
+                {
+                    "id": "vid_older",
+                    "snippet": {"title": "Older", "channelTitle": "Band", "categoryId": "10"},
+                    "contentDetails": {"duration": "PT3M10S"},
+                    "status": {"embeddable": True, "privacyStatus": "public"},
+                },
+            ]
+        }
+
+    monkeypatch.setattr(api, "_get", fake_get)
+
+    # Full sync populates separate latest_track_id and latest_added_at
+    items, latest_id, latest_added, total, is_full = api.sync_liked_tracks()
+    assert seen_parts == ["snippet,contentDetails"]
+    assert is_full is True
+    assert total == 2
+    assert latest_id == "vid_newer"
+    assert latest_added == "2026-06-10T12:00:00Z"
+    assert [(t.service_id, ts) for t, ts in items] == [
+        ("vid_newer", "2026-06-10T12:00:00Z"),
+        ("vid_older", "2026-05-01T08:30:00Z"),
+    ]
+
+    # Subsequent call with matching track_id, added_at, and total hits fast-path
+    items2, latest_id2, latest_added2, total2, is_full2 = api.sync_liked_tracks(
+        known_latest_track_id=latest_id,
+        known_latest_added_at=latest_added,
+        known_total=2,
+    )
+    assert items2 == []
+    assert latest_id2 == "vid_newer"
+    assert latest_added2 == "2026-06-10T12:00:00Z"
+    assert total2 == 2
+    assert is_full2 is False
 
 
 def test_playlist_filters_non_music_and_shorts(monkeypatch) -> None:

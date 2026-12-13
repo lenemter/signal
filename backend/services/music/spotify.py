@@ -13,6 +13,7 @@ from .dto import (
     ArtistDTO,
     ArtistProfileDTO,
     ErrorKind,
+    FavoriteSyncResult,
     PlaybackDTO,
     PlaybackKind,
     PlaylistDTO,
@@ -688,28 +689,31 @@ class SpotifyAdapter(BaseMusicAdapter):
         known_latest_added_at: str | None = None,
         known_total: int | None = None,
         max_items: int = 500,
-    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
-        """Incrementally sync Spotify saved tracks using `added_at` and `total`.
-
-        Returns `(items_with_added_at, new_latest_added_at, remote_total, is_full_sync)`.
-        """
+        *,
+        known_latest_track_id: str | None = None,
+    ) -> FavoriteSyncResult:
+        """Incrementally sync Spotify saved tracks using `added_at`, top track ID, and `total`."""
         data = self._request("GET", "/me/tracks", params={"offset": 0, "limit": 50}) or {}
         items = data.get("items") or []
         remote_total = data.get("total") if isinstance(data.get("total"), int) else None
-        first_added_at = (
-            str(items[0]["added_at"])
-            if items and isinstance(items[0], dict) and items[0].get("added_at")
-            else None
-        )
+        first_added_at: str | None = None
+        first_track_id: str | None = None
+        if items and isinstance(items[0], dict):
+            if items[0].get("added_at"):
+                first_added_at = str(items[0]["added_at"])
+            raw_track = items[0].get("track")
+            if isinstance(raw_track, dict) and raw_track.get("id"):
+                first_track_id = str(raw_track["id"])
 
         # Fast-path: nothing added and nothing removed
         if (
             known_latest_added_at
             and first_added_at == known_latest_added_at
+            and (not known_latest_track_id or first_track_id == known_latest_track_id)
             and remote_total is not None
             and remote_total == known_total
         ):
-            return ([], known_latest_added_at, remote_total, False)
+            return FavoriteSyncResult([], first_track_id, known_latest_added_at, remote_total, False)
 
         is_incremental = bool(
             known_latest_added_at
@@ -737,7 +741,13 @@ class SpotifyAdapter(BaseMusicAdapter):
             offset += len(page_items)
             page_data = self._request("GET", "/me/tracks", params={"offset": offset, "limit": 50}) or {}
 
-        return (collected[:max_items], first_added_at, remote_total, not is_incremental)
+        return FavoriteSyncResult(
+            collected[:max_items],
+            first_track_id,
+            first_added_at,
+            remote_total,
+            not is_incremental,
+        )
 
     def get_user_favorites(self, account_id: str | None = None, limit: int = 50) -> list[TrackDTO]:
         result: list[TrackDTO] = []

@@ -15,17 +15,20 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 from curl_cffi.requests.exceptions import RequestException, Timeout
 from vkpymusic import Service as VkService
-from vkpymusic.vk_api import VkApiException
+from vkpymusic.models import Song
+from vkpymusic.vk_api import VkApiException, VkApiRequestBuilder, make_request
 
 from .base import AdapterError, BaseMusicAdapter
 from .dto import (
     AlbumDTO,
     ArtistDTO,
     ErrorKind,
+    FavoriteSyncResult,
     PlaylistDTO,
     SearchResultDTO,
     SearchType,
@@ -86,6 +89,15 @@ def _none_if_empty(value: Any) -> str | None:
 def _audio_ref(owner_id: Any, item_id: Any, access_key: str | None = None) -> str:
     ref = f"{owner_id}_{item_id}"
     return f"{ref}_{access_key}" if access_key else ref
+
+
+def _vk_date_to_iso(raw_date: Any) -> str | None:
+    if isinstance(raw_date, bool) or not isinstance(raw_date, (int, float)):
+        return None
+    ts = int(raw_date)
+    if ts <= 0:
+        return None
+    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
 
 
 def _to_track(s: Any, *, with_url: bool = False) -> TrackDTO | None:
@@ -389,6 +401,103 @@ class VkMusicAdapter(BaseMusicAdapter):
         with self._throttled(), _translate_errors():
             songs = self._vk.get_songs_by_userid(owner_id, count=limit) or []
             return [t_dto for s in songs if (t_dto := _to_track(s, with_url=True)) is not None]
+
+    def _fetch_raw_audio_page(self, owner_id: int, count: int, offset: int) -> dict[str, Any]:
+        with self._throttled(), _translate_errors():
+            request = VkApiRequestBuilder.build_req_get(owner_id, count=count, offset=offset)
+            self._vk.fill_user_agent_and_token(request)
+            response = make_request(request)
+            data = getattr(response, "data", None)
+            return data if isinstance(data, dict) else {}
+
+    def sync_user_favorites(
+        self,
+        known_latest_added_at: str | None = None,
+        known_total: int | None = None,
+        max_items: int = 500,
+        *,
+        known_latest_track_id: str | None = None,
+        account_id: str | None = None,
+    ) -> FavoriteSyncResult | None:
+        """Incrementally sync VK user audio tracks, preserving the raw `date` timestamp."""
+        owner_id = int(account_id) if account_id and account_id.lstrip("-").isdigit() else None
+        if not owner_id:
+            return None
+
+        first_page = self._fetch_raw_audio_page(owner_id, count=min(_PAGE_SIZE, max_items), offset=0)
+        first_items = first_page.get("items") or []
+        remote_total = first_page.get("count") if isinstance(first_page.get("count"), int) else None
+        if not first_items:
+            return FavoriteSyncResult([], None, None, remote_total or 0, True)
+
+        first_ref: str | None = None
+        first_added_at: str | None = None
+        if isinstance(first_items[0], dict):
+            oid = first_items[0].get("owner_id")
+            aid = first_items[0].get("id")
+            if oid and aid:
+                first_ref = _audio_ref(oid, aid)
+            first_added_at = _vk_date_to_iso(first_items[0].get("date"))
+
+        # Fast-path: top track, its timestamp, and total count unchanged
+        if (
+            known_latest_track_id
+            and first_ref == known_latest_track_id
+            and first_added_at == known_latest_added_at
+            and remote_total is not None
+            and remote_total == known_total
+        ):
+            return FavoriteSyncResult([], first_ref, first_added_at, remote_total, False)
+
+        is_incremental = bool(
+            known_latest_track_id
+            and (known_total is None or remote_total is None or remote_total >= known_total)
+        )
+
+        collected: list[tuple[TrackDTO, str | None]] = []
+        offset = 0
+        page_data = first_page
+        while len(collected) < max_items:
+            page_items = page_data.get("items") or []
+            if not page_items:
+                break
+            reached_known = False
+            for item in page_items:
+                if not isinstance(item, dict):
+                    continue
+                oid = item.get("owner_id")
+                aid = item.get("id")
+                ref = _audio_ref(oid, aid) if oid and aid else None
+                if is_incremental and known_latest_track_id and ref == known_latest_track_id:
+                    reached_known = True
+                    break
+                try:
+                    song = Song.from_json(item)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if (dto := _to_track(song, with_url=True)) is not None:
+                    collected.append((dto, _vk_date_to_iso(item.get("date"))))
+                    if len(collected) >= max_items:
+                        break
+
+            if reached_known or len(page_items) < _PAGE_SIZE or len(collected) >= max_items:
+                break
+            offset += len(page_items)
+            if remote_total is not None and offset >= remote_total:
+                break
+            page_data = self._fetch_raw_audio_page(
+                owner_id,
+                count=min(_PAGE_SIZE, max_items - len(collected)),
+                offset=offset,
+            )
+
+        return FavoriteSyncResult(
+            collected[:max_items],
+            first_ref,
+            first_added_at,
+            remote_total,
+            not is_incremental,
+        )
 
     def get_similar_tracks(
         self,

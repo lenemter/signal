@@ -56,6 +56,7 @@ class UserServiceFavoriteSync(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True, index=True)
     user_id: int = Field(sa_column=user_id_column())
     service: Service = Field(sa_column=service_column())
+    latest_track_id: str | None = Field(default=None, max_length=255)
     latest_added_at: str | None = Field(default=None, max_length=64)
     remote_total: int | None = Field(default=None)
     synced_at: datetime = Field(
