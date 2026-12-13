@@ -441,6 +441,82 @@ class YandexMusicAdapter(BaseMusicAdapter):
             tracks = likes.fetch_tracks() or []
             return [t_dto for t in tracks if (t_dto := _to_track(t)) is not None][:limit]
 
+    def sync_user_favorites(
+        self,
+        known_latest_added_at: str | None = None,
+        known_total: int | None = None,
+        max_items: int = 500,
+    ) -> tuple[list[tuple[TrackDTO, str | None]], str | None, int | None, bool]:
+        """Incrementally sync Yandex Music liked tracks with `TrackShort.timestamp`."""
+        with _translate_errors():
+            likes = self._client.users_likes_tracks()
+            short_tracks = list(getattr(likes, "tracks", None) or []) if likes else []
+            if not short_tracks:
+                return ([], None, 0, True)
+
+            remote_total = len(short_tracks)
+
+            def _short_info(short: Any) -> tuple[str, str | None]:
+                tid = str(getattr(short, "track_id", None) or getattr(short, "id", "") or "")
+                raw_ts = getattr(short, "timestamp", None)
+                ts = str(raw_ts).strip() if raw_ts else None
+                return tid, ts
+
+            first_tid, first_ts = _short_info(short_tracks[0])
+            first_marker = (
+                f"{first_tid}|{first_ts}" if first_tid and first_ts else (first_tid or None)
+            )
+
+            # Fast-path: top liked track and total count unchanged
+            if (
+                known_latest_added_at
+                and first_marker == known_latest_added_at
+                and remote_total == known_total
+            ):
+                return ([], known_latest_added_at, remote_total, False)
+
+            known_tid = (
+                known_latest_added_at.split("|", 1)[0] if known_latest_added_at else None
+            )
+            is_incremental = bool(
+                known_tid and (known_total is None or remote_total >= known_total)
+            )
+
+            target_shorts: list[tuple[Any, str, str | None]] = []
+            for short in short_tracks:
+                tid, ts = _short_info(short)
+                if not tid:
+                    continue
+                if is_incremental and known_tid and tid == known_tid:
+                    break
+                target_shorts.append((short, tid, ts))
+                if len(target_shorts) >= max_items:
+                    break
+
+            ts_by_track_id: dict[str, str | None] = {}
+            ts_by_base_id: dict[str, str | None] = {}
+            for short, tid, ts in target_shorts:
+                ts_by_track_id.setdefault(tid, ts)
+                base_id = str(getattr(short, "id", "") or tid.split(":", 1)[0])
+                if base_id:
+                    ts_by_base_id.setdefault(base_id, ts)
+
+            collected: list[tuple[TrackDTO, str | None]] = []
+            batch_size = 100
+            for start in range(0, len(target_shorts), batch_size):
+                chunk_ids = [tid for _, tid, _ in target_shorts[start : start + batch_size]]
+                full_tracks = self._client.tracks(chunk_ids) or []
+                for raw_track in full_tracks:
+                    dto = _to_track(raw_track)
+                    if dto is None:
+                        continue
+                    added_at = ts_by_track_id.get(dto.service_id) or ts_by_base_id.get(
+                        dto.service_id.split(":", 1)[0]
+                    )
+                    collected.append((dto, added_at))
+
+            return (collected[:max_items], first_marker, remote_total, not is_incremental)
+
     def get_similar_tracks(
         self,
         service_id: str,

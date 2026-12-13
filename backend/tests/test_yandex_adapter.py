@@ -278,3 +278,89 @@ def test_yandex_user_library_raises_adapter_error(mock_client_cls):
     with pytest.raises(AdapterError) as exc_fav:
         adapter.get_user_favorites()
     assert exc_fav.value.kind is ErrorKind.AUTH_FAILED
+
+
+@patch("services.music.yandex.Client")
+def test_yandex_sync_user_favorites_full_fast_and_incremental(mock_client_cls):
+    mock_client = MagicMock()
+    mock_client_cls.return_value.init.return_value = mock_client
+
+    def _make_short(tid: int, alb_id: int, ts: str):
+        s = MagicMock()
+        s.id = tid
+        s.album_id = alb_id
+        s.track_id = f"{tid}:{alb_id}"
+        s.timestamp = ts
+        return s
+
+    def _make_track(tid: int, alb_id: int, title: str):
+        artist = MagicMock()
+        artist.id = 1
+        artist.name = "Artist"
+        album = MagicMock()
+        album.id = alb_id
+        album.title = "Album"
+        tr = MagicMock()
+        tr.id = tid
+        tr.title = title
+        tr.version = None
+        tr.available = True
+        tr.duration_ms = 180000
+        tr.artists = [artist]
+        tr.albums = [album]
+        tr.cover_uri = None
+        tr.cover = None
+        tr.og_image = None
+        return tr
+
+    s1 = _make_short(101, 10, "2026-06-02T10:00:00+00:00")
+    s2 = _make_short(102, 20, "2026-06-01T10:00:00+00:00")
+    mock_likes = MagicMock()
+    mock_likes.tracks = [s1, s2]
+    mock_client.users_likes_tracks.return_value = mock_likes
+    mock_client.tracks.return_value = [
+        _make_track(101, 10, "Newer"),
+        _make_track(102, 20, "Older"),
+    ]
+
+    adapter = YandexMusicAdapter(token="tok")
+
+    # 1. Full sync
+    items, marker, total, is_full = adapter.sync_user_favorites()
+    assert is_full is True
+    assert total == 2
+    assert marker == "101:10|2026-06-02T10:00:00+00:00"
+    assert [(t.service_id, ts) for t, ts in items] == [
+        ("101:10", "2026-06-02T10:00:00+00:00"),
+        ("102:20", "2026-06-01T10:00:00+00:00"),
+    ]
+    mock_client.tracks.assert_called_once_with(["101:10", "102:20"])
+
+    # 2. Fast-path when unchanged
+    mock_client.tracks.reset_mock()
+    items2, marker2, total2, is_full2 = adapter.sync_user_favorites(
+        known_latest_added_at=marker,
+        known_total=2,
+    )
+    assert items2 == []
+    assert marker2 == marker
+    assert total2 == 2
+    assert is_full2 is False
+    mock_client.tracks.assert_not_called()
+
+    # 3. Incremental sync when a new track is liked
+    s0 = _make_short(100, 5, "2026-06-03T12:00:00+00:00")
+    mock_likes.tracks = [s0, s1, s2]
+    mock_client.tracks.return_value = [_make_track(100, 5, "Newest")]
+
+    items3, marker3, total3, is_full3 = adapter.sync_user_favorites(
+        known_latest_added_at=marker,
+        known_total=2,
+    )
+    assert is_full3 is False
+    assert total3 == 3
+    assert marker3 == "100:5|2026-06-03T12:00:00+00:00"
+    assert [(t.service_id, ts) for t, ts in items3] == [
+        ("100:5", "2026-06-03T12:00:00+00:00"),
+    ]
+    mock_client.tracks.assert_called_once_with(["100:5"])
