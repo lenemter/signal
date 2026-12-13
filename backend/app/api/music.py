@@ -495,7 +495,9 @@ async def _sync_cached_service_favorites(
             return None
         try:
             max_sync_items = 5000 if service == Service.YOUTUBE else 500
-            sync_kwargs: dict[str, Any] = {}
+            sync_kwargs: dict[str, Any] = {
+                "known_latest_track_id": sync_row.latest_track_id if sync_row else None,
+            }
             if service == Service.VK:
                 sync_kwargs["account_id"] = getattr(account, "account_id", None)
             sync_result = await asyncio.to_thread(
@@ -512,7 +514,7 @@ async def _sync_cached_service_favorites(
         else:
             if sync_result is None:
                 return None
-            items, new_latest, new_total, is_full_sync = sync_result
+            items, new_latest_track_id, new_latest_added_at, new_total, is_full_sync = sync_result
             existing_rows = list(
                 (
                     await db.exec(
@@ -587,13 +589,15 @@ async def _sync_cached_service_favorites(
                     UserServiceFavoriteSync(
                         user_id=user_id,
                         service=service,
-                        latest_added_at=new_latest,
+                        latest_track_id=new_latest_track_id,
+                        latest_added_at=new_latest_added_at,
                         remote_total=new_total,
                         synced_at=now_dt,
                     )
                 )
             else:
-                sync_row.latest_added_at = new_latest
+                sync_row.latest_track_id = new_latest_track_id
+                sync_row.latest_added_at = new_latest_added_at
                 sync_row.remote_total = new_total
                 sync_row.synced_at = now_dt
             await db.commit()
