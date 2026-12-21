@@ -2,16 +2,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import settings
 from services.music.aggregator import MusicAggregator
 from services.music.dto import Service
 from services.music.local import LocalFilesAdapter, LocalUpload
-
-
-@pytest.fixture(autouse=True)
-def isolated_upload_dir(tmp_path, monkeypatch):
-    """Загрузки из тестов не должны попадать в настоящую папку uploads."""
-    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
 
 
 def auth_headers(client: TestClient, email: str) -> dict[str, str]:
