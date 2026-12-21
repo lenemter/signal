@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchDailyWave, fetchMyPlaylists, hideServicePlaylist, unhideServicePlaylist } from "./api.ts";
 import { showToast } from "./toast.ts";
 import { syncLikes } from "./likesSync.ts";
-import { clearLikedCache, getTrackKey, selectLikedTracks, useLikesState } from "./favorites.ts";
+import { clearLikedCache, getTrackKey, selectLikedTracks, useLikesHasSynced, useLikesState } from "./favorites.ts";
 import { clearUserPlaylistsCache, syncUserPlaylists, useUserPlaylists } from "./playlists.ts";
 import { clearHistoryCache, syncHistory, useHistoryTracks, usePlaylistPlays } from "./history.ts";
 import {
@@ -92,6 +92,7 @@ function sumDuration(tracks: Track[]) {
 export function usePlaylists(user: User | null, services: Service[], files: UserFile[], servicesReady: boolean) {
     const email = user?.email;
     const likesState = useLikesState();
+    const likesHasSynced = useLikesHasSynced();
     const userPlaylists = useUserPlaylists();
     const savedAlbums = useSavedAlbums();
     const historyTracks = useHistoryTracks();
@@ -227,12 +228,17 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         const result: LibraryPlaylist[] = [];
 
         const liked = resolveTracks(likedTracks, files, offline, likedKeys).map((track) => ({ ...track, liked: true }));
+        const likesLoading = Boolean(email) && !likesHasSynced && liked.length === 0;
         result.push({
             id: LIKED_PLAYLIST_ID,
             kind: "liked",
             name: "Понравившиеся",
-            subtitle: liked.length > 0 ? "Собирается сам · " + describeTracks(liked) : "Собирается сам из ваших лайков",
-            tracks: liked,
+            subtitle: likesLoading
+                ? "Загружаем…"
+                : liked.length > 0
+                    ? "Собирается сам · " + describeTracks(liked)
+                    : "Собирается сам из ваших лайков",
+            tracks: likesLoading ? null : liked,
             tracksCount: liked.length,
             duration: sumDuration(liked),
             covers: getCovers(liked),
@@ -298,7 +304,7 @@ export function usePlaylists(user: User | null, services: Service[], files: User
         }
 
         return result;
-    }, [likedTracks, likedKeys, userPlaylists, savedAlbums, files, activeServicePlaylists, offline]);
+    }, [email, likesHasSynced, likedTracks, likedKeys, userPlaylists, savedAlbums, files, activeServicePlaylists, offline]);
 
     const recentTracks = useMemo(() => {
         return resolveTracks(historyTracks, files, offline, likedKeys).slice(0, RECENT_COUNT);

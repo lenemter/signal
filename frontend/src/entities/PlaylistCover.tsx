@@ -25,13 +25,14 @@ function getStarPoints() {
 const starPoints = getStarPoints();
 
 function GeneratedCover({ playlist, size }: PlaylistCoverProps) {
+    const showMeta = playlist.tracks !== null || playlist.tracksCount > 0;
     const meta = playlist.duration > 0
         ? trackCount(playlist.tracksCount).toUpperCase() + " · " + formatTime(playlist.duration)
         : trackCount(playlist.tracksCount).toUpperCase();
 
     return (
         <span className="playlist-generated">
-            {size === "card" && <span className="playlist-generated-meta">{meta}</span>}
+            {size === "card" && showMeta && <span className="playlist-generated-meta">{meta}</span>}
             {playlist.kind === "liked" ? (
                 <HeartFilledIcon className="playlist-generated-mark heart"/>
             ) : (

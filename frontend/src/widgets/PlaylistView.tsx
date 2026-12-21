@@ -61,18 +61,19 @@ function PlaylistView(props: PlaylistViewProps) {
     } | null>(null);
     const [isSavingAlbum, setIsSavingAlbum] = useState(false);
     const savedAlbums = useSavedAlbums();
-    const needsLoading = playlist.tracks === null && !playlist.unavailable;
-    const [isLoading, setIsLoading] = useState(needsLoading);
+    const isAlbum = playlist.kind === "album";
+    const service = (playlist.kind === "service" || playlist.kind === "album") ? playlist.service : undefined;
+    const serviceId = (playlist.kind === "service" || playlist.kind === "album") ? playlist.serviceId : undefined;
+    const hasRemoteSource = Boolean(service && serviceId);
+    const needsRemoteFetch = playlist.tracks === null && !playlist.unavailable && hasRemoteSource;
+    const [isFetching, setIsFetching] = useState(needsRemoteFetch);
+    const isLoading = playlist.tracks === null && !playlist.unavailable && (hasRemoteSource ? isFetching : true);
     const [error, setError] = useState("");
     const [likedShown, setLikedShown] = useState<Track[]>(playlist.tracks ?? []);
     const [likedSource, setLikedSource] = useState(playlist.tracks);
 
-    const isAlbum = playlist.kind === "album";
-    const service = (playlist.kind === "service" || playlist.kind === "album") ? playlist.service : undefined;
-    const serviceId = (playlist.kind === "service" || playlist.kind === "album") ? playlist.serviceId : undefined;
-
     useEffect(() => {
-        if (!needsLoading || !service || !serviceId) {
+        if (!needsRemoteFetch || !service || !serviceId) {
             return;
         }
         let isCancelled = false;
@@ -99,13 +100,13 @@ function PlaylistView(props: PlaylistViewProps) {
             })
             .finally(() => {
                 if (!isCancelled) {
-                    setIsLoading(false);
+                    setIsFetching(false);
                 }
             });
         return () => {
             isCancelled = true;
         };
-    }, [needsLoading, service, serviceId, isAlbum]);
+    }, [needsRemoteFetch, service, serviceId, isAlbum]);
 
     if (playlist.kind === "liked" && playlist.tracks !== likedSource) {
         setLikedSource(playlist.tracks);
@@ -145,7 +146,11 @@ function PlaylistView(props: PlaylistViewProps) {
             });
         };
     }, [playlist]);
-    const meta = [trackCount(playlist.tracks ? tracks.length : (loadedTracks?.length ?? loadedMeta?.tracksCount ?? playlist.tracksCount))];
+    const resolvedCount = playlist.tracks
+        ? tracks.length
+        : (loadedTracks?.length ?? loadedMeta?.tracksCount ?? playlist.tracksCount);
+    const isCountUnknown = (isLoading || Boolean(error)) && resolvedCount === 0;
+    const meta = isCountUnknown ? [] : [trackCount(resolvedCount)];
     if (duration > 0) {
         meta.push(formatLongTime(Math.round(duration / 60)));
     }
@@ -156,16 +161,18 @@ function PlaylistView(props: PlaylistViewProps) {
     const serviceName = service ? getServiceName(service) : "";
 
     const displayPlaylist = useMemo(() => {
-        if (!loadedMeta) {
+        if (!loadedMeta && loadedTracks === null) {
             return playlist;
         }
         return {
             ...playlist,
-            name: playlist.name || loadedMeta.name || playlist.name,
-            cover: playlist.cover || loadedMeta.cover || playlist.cover,
-            externalUrl: playlist.externalUrl || loadedMeta.externalUrl,
+            name: playlist.name || loadedMeta?.name || playlist.name,
+            cover: playlist.cover || loadedMeta?.cover || playlist.cover,
+            externalUrl: playlist.externalUrl || loadedMeta?.externalUrl,
+            tracks: loadedTracks ?? playlist.tracks,
+            tracksCount: resolvedCount,
         };
-    }, [playlist, loadedMeta]);
+    }, [playlist, loadedMeta, loadedTracks, resolvedCount]);
 
     const albumSaved = isAlbum && isAlbumSaved(savedAlbums, service, serviceId);
 
@@ -218,7 +225,13 @@ function PlaylistView(props: PlaylistViewProps) {
                     {displayPlaylist.name
                         ? <h1 className="library-title appear">{displayPlaylist.name}</h1>
                         : <Skeleton className="playlist-title-skeleton" width="60%" height={40} radius={10}/>}
-                    <span className="mono">{displayPlaylist.unavailable ? displayPlaylist.subtitle : meta.join(" · ")}</span>
+                    {displayPlaylist.unavailable
+                        ? <span className="mono">{displayPlaylist.subtitle}</span>
+                        : isLoading && resolvedCount === 0
+                            ? <Skeleton width={90} height={14} radius={6}/>
+                            : meta.length > 0
+                                ? <span className="mono">{meta.join(" · ")}</span>
+                                : null}
                     <div className="playlist-actions">
                         {displayPlaylist.unavailable ? (
                             <button className="button accent" onClick={onOpenSources}>Подключить {displayPlaylist.unavailable}</button>

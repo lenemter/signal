@@ -1,6 +1,6 @@
 import type { Track } from "./types.ts";
 import { likeTrack, unlikeTrack } from "./api.ts";
-import { createSyncedStore, useSyncedStore } from "./syncedStore.ts";
+import { createSyncedStore, useHasSynced, useSyncedStore } from "./syncedStore.ts";
 import { getTrackKey, persistableCover, snapshotTrack } from "./track.ts";
 
 export { getTrackKey };
@@ -31,6 +31,10 @@ export const subscribeLikes = store.subscribe;
 
 export function useLikesState() {
     return useSyncedStore(store);
+}
+
+export function useLikesHasSynced() {
+    return useHasSynced(store);
 }
 
 export function selectLikedTracks(state: LikesState): Track[] {
