@@ -3755,13 +3755,16 @@ body {
   to { background-position: 720px 360px; }
 }
 
+:where(.sk) {
+  border-radius: 8px;
+}
+
 .sk {
   position: relative;
   overflow: hidden;
   isolation: isolate;
   display: block;
   flex: none;
-  border-radius: 8px;
   background: linear-gradient(100deg, transparent 0%, transparent 36%, color-mix(in srgb, var(--accent) 30%, transparent) 50%, transparent 64%, transparent 100%), var(--hover);
   background-size: 200% 100%, auto;
   animation: sk-wave 1.6s linear infinite;
